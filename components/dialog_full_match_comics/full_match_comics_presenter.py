@@ -12,101 +12,95 @@ from components.dialog_full_match_comics.full_match_comics_viewer import FullMat
 
 
 class FullMatchComicsPresenter(QObject):
+    """全量对比模块的桥梁组件"""
 
     def __init__(self, viewer: FullMatchComicsViewer, model: FullMatchComicsModel):
         super().__init__()
         self.viewer = viewer
         self.model = model
-
         self.comic_info_group = []
 
-        self.viewer.FullMatch.connect(self.full_match)
-        self.viewer.OpenMainComicPage.connect(self.open_main_comic_page)
-        self.viewer.OpenCompComicPage.connect(self.open_comp_comic_page)
+        self._bind_signal()
+
+    def set_comic_info_group(self, comic_info_group: List[ComicInfoBase]):
+        """设置漫画信息组"""
+        self.comic_info_group = comic_info_group
+        self.viewer.clear_combobox_items()
+
+        items = []
+        for index, comic_info in enumerate(comic_info_group, start=1):
+            items.append(f'{index} - {comic_info.filename}')
+        self.viewer.add_combobox_items(items)
 
     def full_match(self):
         """执行全量对比"""
         comic_1_index = self.viewer.get_main_comic_index()
         comic_2_index = self.viewer.get_comp_comic_index()
 
-        print(comic_1_index, comic_2_index)
-
         if comic_1_index == comic_2_index:
             self.viewer.show_simple_result('错误，编号相同，请重新选择')
             return
-        if comic_1_index > len(self.comic_info_group):
-            self.viewer.show_simple_result('错误，主漫画编号超出范围，请重新选择')
+
+        comic_1_info = self._get_comic_info(comic_1_index, '主')
+        if comic_1_info is None:
             return
-        if comic_2_index > len(self.comic_info_group):
-            self.viewer.show_simple_result('错误，次漫画编号超出范围，请重新选择')
+        comic_2_info = self._get_comic_info(comic_2_index, '次')
+        if comic_2_info is None:
             return
 
-        comic_1_info = self.comic_info_group[comic_1_index - 1]
-        comic_2_info = self.comic_info_group[comic_2_index - 1]
-
-        two_comic_page_match_group = function_match_pages.match_pages(comic_1_info, comic_2_info)
-        print('两本漫画全量匹配页码对应表', two_comic_page_match_group)
-        result_code = function_match_pages.check_match_result(comic_1_info, comic_2_info,
-                                                              two_comic_page_match_group)
-
-        # 显示简单结果
-        self.viewer.show_simple_result(result_code.text)
-
-        # 显示详细页码对应表
-        for i in range(comic_1_info.page_count):
-            main_index = i + 1
-            if main_index in two_comic_page_match_group:
-                comp_index = two_comic_page_match_group[main_index]
-                self.viewer.add_index_button(main_index, comp_index)
-            else:
-                comp_index = None
-                self.viewer.add_index_button(main_index, comp_index)
-        for n in range(comic_2_info.page_count):
-            comp_index = n + 1
-            if comp_index in two_comic_page_match_group.values():
-                pass
-            else:
-                main_index = None
-                self.viewer.add_index_button(main_index, comp_index)
-        self.viewer._hide_right_match_group()  # 手动调用一次
-
-    def set_comic_info_group(self, comic_info_group: List[ComicInfoBase]):
-        """设置漫画信息组"""
-        self.comic_info_group = comic_info_group
-
-        # 添加选项到下拉框
-        items = []
-        self.viewer.clear_combobox_items()
-        for index, comic_info in enumerate(comic_info_group, start=1):
-            info = f'{index} - {comic_info.filename}'
-            items.append(info)
-        self.viewer.add_combobox_items(items)
+        page_matches = function_match_pages.match_pages(comic_1_info, comic_2_info)
+        result = function_match_pages.check_match_result(comic_1_info, comic_2_info, page_matches)
+        self.viewer.show_simple_result(result.text)
+        self._show_page_details(comic_1_info, comic_2_info, page_matches)
 
     def open_main_comic_page(self, index: int):
         """打开主漫画页面"""
-        comic_mian_index = self.viewer.get_main_comic_index()
-        comic_info = self.comic_info_group[comic_mian_index - 1]
-        filetype = comic_info.filetype
-        if isinstance(filetype, FileType.Folder):
-            page_path = comic_info.page_paths[index - 1]
-            lzytools.file.open_parent_and_select(page_path)
-        else:
-            os.startfile(comic_info.filepath)
+        self._open_comic_page(self.viewer.get_main_comic_index(), index)
 
     def open_comp_comic_page(self, index: int):
         """打开次漫画页面"""
-        comic_comp_index = self.viewer.get_comp_comic_index()
-        comic_info = self.comic_info_group[comic_comp_index - 1]
-        filetype = comic_info.filetype
-        if isinstance(filetype, FileType.Folder):
-            page_path = comic_info.page_paths[index - 1]
-            lzytools.file.open_parent_and_select(page_path)
-        else:
-            os.startfile(comic_info.filepath)
+        self._open_comic_page(self.viewer.get_comp_comic_index(), index)
 
     def exec(self):
+        """显示对话框"""
         self.viewer.exec()
 
     def get_viewer(self):
         """获取视图组件"""
         return self.viewer
+
+    def _bind_signal(self):
+        """绑定信号"""
+        signal_slots = (
+            (self.viewer.FullMatch, self.full_match),
+            (self.viewer.OpenMainComicPage, self.open_main_comic_page),
+            (self.viewer.OpenCompComicPage, self.open_comp_comic_page),
+        )
+        for signal, slot in signal_slots:
+            signal.connect(slot)
+
+    def _get_comic_info(self, index: int, name: str):
+        """按编号获取漫画信息；编号超出范围时提示并返回 None"""
+        if index < 1 or index > len(self.comic_info_group):
+            self.viewer.show_simple_result(f'错误，{name}漫画编号超出范围，请重新选择')
+            return None
+        return self.comic_info_group[index - 1]
+
+    def _show_page_details(self, comic_1_info: ComicInfoBase, comic_2_info: ComicInfoBase,
+                           page_matches: dict):
+        """显示详细页码对应表"""
+        matched_pages_2 = set(page_matches.values())
+        for page_1 in range(1, comic_1_info.page_count + 1):
+            self.viewer.add_index_button(page_1, page_matches.get(page_1))
+        for page_2 in range(1, comic_2_info.page_count + 1):
+            if page_2 not in matched_pages_2:
+                self.viewer.add_index_button(None, page_2)
+        self.viewer.hide_matched_pages()
+
+    def _open_comic_page(self, comic_index: int, page_index: int):
+        """打开指定漫画的指定页"""
+        comic_info = self.comic_info_group[comic_index - 1]
+        if isinstance(comic_info.filetype, FileType.Folder):
+            lzytools.file.open_parent_and_select(comic_info.page_paths[page_index - 1])
+        else:
+            os.startfile(comic_info.filepath)

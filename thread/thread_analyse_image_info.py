@@ -86,44 +86,56 @@ class ThreadAnalyseImageInfo(ThreadPattern):
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '开始分析图片信息')
         print(f'启动线程池 分析图片信息，线程数量：{self.max_workers}')
 
-        total_comics = len(self.comic_info_list)
-        if total_comics == 0:
+        if not self.comic_info_list:
             self._finish_analyse(0)
             return
 
-        # 使用线程池进行并发处理
+        total_images = self._analyse_all_comics()
+        self._finish_analyse(total_images)
+
+    def _analyse_all_comics(self):
+        """使用线程池分析所有漫画中的图片，返回分析得到的图片总数"""
+        total_comics = len(self.comic_info_list)
         completed_count = 0
         total_images = 0
-        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            # 提交所有漫画的图片分析任务
-            futures = {executor.submit(self._analyse, comic_info): comic_info for comic_info in
-                       self.comic_info_list}
 
-            # 处理完成的任务
+        # 手动管理线程池，便于在停止时取消尚未开始的任务
+        executor = ThreadPoolExecutor(max_workers=self.max_workers)
+        try:
+            # 提交任务，并记录每个任务对应的漫画信息类
+            futures = {}
+            for comic_info in self.comic_info_list:
+                future = executor.submit(self._analyse, comic_info)
+                futures[future] = comic_info
+
+            # 按完成顺序收集结果
             for future in as_completed(futures):
                 if self._is_stop:
-                    executor.shutdown(wait=False, cancel_futures=True)
                     break
 
                 comic_info = futures[future]
                 try:
-                    # 获取该漫画分析出的图片信息
                     image_info_list = future.result()
-                    total_images += len(image_info_list)
-                    # 加入到结果字典
-                    for image_info in image_info_list:
-                        # 保存到字典时，使用虚拟路径，防止压缩文件的相对文件名导致的重复值
-                        faker_path = image_info.faker_path
-                        self.image_info_dict[faker_path] = image_info
-
-                    completed_count += 1
-                    self.SignalRate.emit(f'{completed_count}/{total_comics}')
                 except Exception as e:
                     print(e)
-                    self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning,
-                                                f'分析漫画{comic_info.filepath}的图片失败：{str(e)}')
+                    self.SignalRuntimeInfo.emit(
+                        TypeRuntimeInfo.Warning,
+                        f'分析漫画{comic_info.filepath}的图片失败：{str(e)}'
+                    )
+                    continue
 
-            self._finish_analyse(total_images)
+                # 使用虚拟路径作为键，防止压缩文件内相对文件名重复
+                for image_info in image_info_list:
+                    self.image_info_dict[image_info.faker_path] = image_info
+
+                total_images += len(image_info_list)
+                completed_count += 1
+                self.SignalRate.emit(f'{completed_count}/{total_comics}')
+        finally:
+            # 停止时取消尚未开始的任务；已开始的任务等待其完成
+            executor.shutdown(wait=True, cancel_futures=self._is_stop)
+
+        return total_images
 
     def _finish_analyse(self, total_images: int):
         """完成分析后的处理"""
@@ -136,37 +148,35 @@ class ThreadAnalyseImageInfo(ThreadPattern):
         """分析单本漫画中的图片信息（供线程池调用）"""
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'开始分析漫画中的图片信息：{comic_info.filepath}')
 
-        try:  # fixme
-            image_info_list = []
-            comic_filetype = comic_info.filetype
-            images_inside = comic_info.get_page_paths()
-            images_extract = images_inside[:self.extract_pages]
+        image_info_list = []
+        images_extract = comic_info.get_page_paths()[:self.extract_pages]
 
-            for image in images_extract:
-                # 根据漫画类型实例化对应的图片信息类
-                if isinstance(comic_filetype, FileType.Folder):
-                    image_info = ImageInfoFolder(image)
-                elif isinstance(comic_filetype, FileType.Archive):
-                    image_info = ImageInfoArchive(image)
-                else:
-                    raise Exception(f'未知的漫画类型：{type(comic_filetype)}')
+        for image in images_extract:
+            image_info = self._create_image_info(comic_info, image)
+            image_info.update_info_by_comic_info(comic_info)
+            self._update_image_hash(image_info)
+            image_info_list.append(image_info)
 
-                # 更新图片信息并计算hash
-                image_info.update_info_by_comic_info(comic_info)
-                image_fingerprint = f'{image_info.faker_path}{image_info.filesize}'
-                if image_fingerprint in self.fingerprint_hashs_dict:
-                    hash_ = self.fingerprint_hashs_dict[image_fingerprint][f'{self.hash_type.text}_{self.hash_length}']
-                    if hash_:
-                        image_info.update_hash(hash_, self.hash_type, self.hash_length)
-                    else:
-                        image_info.calc_hash(self.hash_type, self.hash_length)
-                else:
-                    image_info.calc_hash(self.hash_type, self.hash_length)
-                image_info_list.append(image_info)
+        return image_info_list
 
-            return image_info_list
-        except Exception as e:
-            print(e)
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning,
-                                        f'分析漫画{comic_info.filepath}的图片失败：{str(e)}')
-            return []
+    def _create_image_info(self, comic_info: ComicInfoBase, image: str):
+        """根据漫画类型实例化对应的图片信息类"""
+        if isinstance(comic_info.filetype, FileType.Folder):
+            return ImageInfoFolder(image)
+
+        if isinstance(comic_info.filetype, FileType.Archive):
+            return ImageInfoArchive(image)
+
+        raise ValueError(f'未知的漫画类型：{type(comic_info.filetype)}')
+
+    def _update_image_hash(self, image_info: ImageInfoBase):
+        """优先使用缓存中的hash值，缓存不存在或为空时重新计算"""
+        image_fingerprint = f'{image_info.faker_path}{image_info.filesize}'
+        hash_key = f'{self.hash_type.text}_{self.hash_length}'
+        hash_dict = self.fingerprint_hashs_dict.get(image_fingerprint, dict())
+        hash_ = hash_dict.get(hash_key, '')
+
+        if hash_:
+            image_info.update_hash(hash_, self.hash_type, self.hash_length)
+        else:
+            image_info.calc_hash(self.hash_type, self.hash_length)

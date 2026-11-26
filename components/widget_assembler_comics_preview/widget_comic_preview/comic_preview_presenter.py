@@ -14,11 +14,25 @@ from components.widget_assembler_comics_preview.widget_comic_preview.comic_previ
 from components.widget_assembler_comics_preview.widget_comic_preview.comic_preview_viewer import ComicPreviewViewer
 from components.widget_assembler_comics_preview.widget_comic_preview.res.icon_base64 import ICON_READ_FAILED
 
+_HASH_TYPE = 'dhash'
+_HASH_LENGTH = 144
+
+
+def _is_folder(filetype):
+    """判断漫画是否为文件夹类型"""
+    return isinstance(filetype, FileType.Folder)
+
+
+def _is_archive(filetype):
+    """判断漫画是否为压缩文件类型"""
+    return isinstance(filetype, FileType.Archive)
+
 
 class ComicPreviewPresenter(QObject):
     """漫画预览模块的桥梁组件"""
-    ComicDeleted = Signal(name='删除漫画')
-    TurnPaged = Signal(name='翻页')
+
+    ComicDeleted = Signal(object, name='删除漫画')
+    TurnPaged = Signal(object, name='翻页')
 
     def __init__(self, viewer: ComicPreviewViewer, model: ComicPreviewModel):
         super().__init__()
@@ -26,11 +40,10 @@ class ComicPreviewPresenter(QObject):
         self.model = model
 
         self.comic_info: ComicInfoBase = None
-        self.page_paths = []  # 页面列表
-        self.page_index = 1  # 当前页码（从1开始）
-        self.is_reconfirm_before_delete = True  # 删除前是否需要再次确认
+        self.page_paths = []
+        self.page_index = 1
+        self.is_reconfirm_before_delete = True
 
-        # 绑定信号
         self._bind_signal()
 
     def set_is_reconfirm_before_delete(self, is_reconfirm: bool):
@@ -40,80 +53,60 @@ class ComicPreviewPresenter(QObject):
     def set_comic(self, comic_info: ComicInfoBase):
         """设置需要显示的漫画"""
         self.comic_info = comic_info
-        self.page_paths = self.comic_info.get_page_paths()
+        self.page_paths = comic_info.get_page_paths()
         self.page_index = 1
 
-        # 显示漫画信息
-        # 文件类型
-        filetype = self.comic_info.filetype
-        if isinstance(filetype, FileType.Folder) or filetype == FileType.Folder:
-            self.viewer.set_icon_folder()
-        elif isinstance(filetype, FileType.Archive) or filetype == FileType.Archive:
-            self.viewer.set_icon_archive()
-        # 文件大小
-        filesize = self.comic_info.filesize_bytes
-        filesize_str = lzytools.file.format_bytes_size(filesize)
-        self.viewer.set_filesize(filesize_str)
-        # 文件名
-        self.viewer.set_filename(self.comic_info.filename)
-        # 父路径
-        self.viewer.set_parent_dirpath(self.comic_info.parent_dirpath)
-        # 总页数
-        self.viewer.set_page_count(self.comic_info.page_count)
-        # 当前页码
-        self.viewer.set_current_page(1)
-        # 显示第一页的图像
+        self._show_comic_info()
         self.show_page(self.page_index)
 
     def show_page(self, page_index: int):
-        """显示指定页的图像
-        :param page_index:从1开始计数的页码"""
+        """显示指定页的图像，page_index 从 1 开始计数"""
         try:
-            # 文件夹类漫画
-            if isinstance(self.comic_info.filetype, FileType.Folder) or self.comic_info.filetype == FileType.Folder:
-                image_path = self.page_paths[page_index - 1]
-                if not os.path.exists(image_path):
-                    raise Exception('read failed')
-                self.viewer.show_image(image_path)
-            # 压缩文件类漫画
-            elif isinstance(self.comic_info.filetype, FileType.Archive) or self.comic_info.filetype == FileType.Archive:
-                archive_path = self.comic_info.filepath
-                inside_image_path = self.page_paths[page_index - 1]
-                image_bytes = lzytools_archive.read_image(archive_path, inside_image_path)
+            page_path = self.page_paths[page_index - 1]
+            filetype = self.comic_info.filetype
+
+            if _is_folder(filetype):
+                if not os.path.exists(page_path):
+                    raise OSError('图片不存在：' + page_path)
+                self.viewer.show_image(page_path)
+                return
+
+            if _is_archive(filetype):
+                image_bytes = lzytools_archive.read_image(self.comic_info.filepath, page_path)
                 if not image_bytes:
-                    raise Exception('read failed')
-                self.viewer.show_bytes_image(image_bytes, inside_image_path)
-        except:  # 读取失败时
-            image_base64 = ICON_READ_FAILED
-            image_bytes = base64.b64decode(image_base64)
-            self.viewer.show_bytes_image(image_bytes)
+                    raise ValueError('读取压缩包图片失败：' + page_path)
+                self.viewer.show_bytes_image(image_bytes, page_path)
+                return
+
+            self._show_read_failed_image()
+        except Exception:
+            self._show_read_failed_image()
 
     def calc_current_image_hash(self):
-        """计算当前显示的图片的hash值"""
-        # 简单计算12*12的dhash
-        comic_type = self.comic_info.filetype
-        if isinstance(comic_type, FileType.Folder) or comic_type == FileType.Folder:
-            image_path = self.page_paths[self.page_index - 1]
-            hash_ = function_image.calc_image_hash(image_path, 'dhash', 144)
-        elif isinstance(comic_type, FileType.Archive) or comic_type == FileType.Archive:
-            archive_path = self.comic_info.filepath
-            inside_image_path = self.page_paths[self.page_index - 1]
-            hash_ = function_image.calc_archive_image_hash(archive_path, inside_image_path, 'dhash', 144)
-        else:
-            hash_ = ''
+        """计算当前显示图片的 hash 值"""
+        if not self.page_paths:
+            return ''
 
-        return hash_
+        filetype = self.comic_info.filetype
+        page_path = self.page_paths[self.page_index - 1]
+
+        if _is_folder(filetype):
+            return function_image.calc_image_hash(page_path, _HASH_TYPE, _HASH_LENGTH)
+
+        if _is_archive(filetype):
+            return function_image.calc_archive_image_hash(
+                self.comic_info.filepath, page_path, _HASH_TYPE, _HASH_LENGTH)
+
+        return ''
 
     def compare_current_image_hash(self, compare_hash: str):
-        """计算当前图片的hash值，并于提供的hash值进行对比，计算相似度，并显示在ui上"""
+        """计算当前图片与指定 hash 的相似度，并显示在界面上"""
         try:
-            # 计算相似度
             self_hash = self.calc_current_image_hash()
             similar = lzytools_image.calc_hash_similar(self_hash, compare_hash)
             similar_str = f'{int(similar * 100)}%'
-            # 显示在ui的左上角
             self.viewer.show_similar(similar_str)
-        except:  # 无法正常计算相似度时
+        except Exception:
             self.viewer.show_similar('计算失败')
 
     def show_similar_info(self, info: str):
@@ -126,34 +119,15 @@ class ComicPreviewPresenter(QObject):
 
     def turn_to_previous_page(self, page_count: int = 1):
         """向前翻页"""
-        if self.page_index == 1:  # 在第一页时，如果需要切换到上一页，则切换到最后一页
-            self.page_index = len(self.page_paths)
-        else:  # 不在第一页时，按正常逻辑操作，但不能超过页码的下限1
-            self.page_index -= page_count
-            if self.page_index < 1:
-                self.page_index = 1
-        self.show_page(self.page_index)
-        self.viewer.set_current_page(self.page_index)
-        self.TurnPaged.emit()
+        self._apply_page_index(self._get_previous_page_index(page_count))
 
     def turn_to_next_page(self, page_count: int = 1):
         """向后翻页"""
-        if self.page_index == len(self.page_paths):  # 在最后一页时，如果需要切换到下一页，则切换到第一页
-            self.page_index = 1
-        else:  # 不在最后一页时，按正常逻辑操作，但不能超过页码的上限
-            self.page_index += page_count
-            if self.page_index > len(self.page_paths):
-                self.page_index = len(self.page_paths)
-        self.show_page(self.page_index)
-        self.viewer.set_current_page(self.page_index)
-        self.TurnPaged.emit()
+        self._apply_page_index(self._get_next_page_index(page_count))
 
     def reset_page(self):
         """重置页码"""
-        self.page_index = 1
-        self.show_page(self.page_index)
-        self.viewer.set_current_page(self.page_index)
-        self.TurnPaged.emit()
+        self._apply_page_index(1)
 
     def resize_image_size(self, width: int, height: int):
         """设置图片尺寸"""
@@ -161,36 +135,85 @@ class ComicPreviewPresenter(QObject):
 
     def open_path(self):
         """打开漫画文件"""
-        path = self.comic_info.filepath
-        os.startfile(path)
+        os.startfile(self.comic_info.filepath)
 
     def delete_comic(self):
-        """删除文件"""
-        is_delete = True
-        if self.is_reconfirm_before_delete:
-            reply = QMessageBox.question(
-                self.viewer,
-                '确认删除',
-                '是否删除本地漫画（到回收站）',
-                QMessageBox.Yes | QMessageBox.No,  # 提供“是”和“否”两个按钮
-                QMessageBox.No  # 默认聚焦在“否”按钮上
-            )
+        """删除当前漫画"""
+        if self.is_reconfirm_before_delete and not self._confirm_delete():
+            return
 
-            if reply == QMessageBox.No:
-                is_delete = False
-
-        if is_delete:
-            path = self.comic_info.filepath
-            lzytools.file.delete(path, send_to_trash=True)
-            self.ComicDeleted.emit()
+        lzytools.file.delete(self.comic_info.filepath, send_to_trash=True)
+        self.ComicDeleted.emit(self)
 
     def get_viewer(self):
-        """获取viewer"""
+        """获取 viewer"""
         return self.viewer
 
     def _bind_signal(self):
-        """绑定信号"""
+        """绑定界面信号"""
         self.viewer.PreviousPage.connect(self.turn_to_previous_page)
         self.viewer.NextPage.connect(self.turn_to_next_page)
         self.viewer.OpenPath.connect(self.open_path)
         self.viewer.Delete.connect(self.delete_comic)
+
+    def _show_comic_info(self):
+        """显示漫画信息"""
+        filetype = self.comic_info.filetype
+        if _is_folder(filetype):
+            self.viewer.set_icon_folder()
+        elif _is_archive(filetype):
+            self.viewer.set_icon_archive()
+
+        filesize_str = lzytools.file.format_bytes_size(self.comic_info.filesize_bytes)
+        self.viewer.set_filesize(filesize_str)
+        self.viewer.set_filename(self.comic_info.filename)
+        self.viewer.set_parent_dirpath(self.comic_info.parent_dirpath)
+        self.viewer.set_page_count(self.comic_info.page_count)
+        self.viewer.set_current_page(self.page_index)
+
+    def _show_read_failed_image(self):
+        """显示图片读取失败占位图"""
+        image_bytes = base64.b64decode(ICON_READ_FAILED)
+        self.viewer.show_bytes_image(image_bytes)
+
+    def _get_previous_page_index(self, page_count: int):
+        """获取向前翻页后的页码，首页继续向前时回到末页"""
+        if not self.page_paths:
+            return 1
+        if self.page_index == 1:
+            return len(self.page_paths)
+
+        page_index = self.page_index - page_count
+        if page_index < 1:
+            return 1
+        return page_index
+
+    def _get_next_page_index(self, page_count: int):
+        """获取向后翻页后的页码，末页继续向后时回到首页"""
+        if not self.page_paths:
+            return 1
+        if self.page_index == len(self.page_paths):
+            return 1
+
+        page_index = self.page_index + page_count
+        if page_index > len(self.page_paths):
+            return len(self.page_paths)
+        return page_index
+
+    def _apply_page_index(self, page_index: int):
+        """统一更新页码、图片和翻页通知"""
+        self.page_index = page_index
+        self.show_page(self.page_index)
+        self.viewer.set_current_page(self.page_index)
+        self.TurnPaged.emit(self)
+
+    def _confirm_delete(self):
+        """询问用户是否确认删除"""
+        reply = QMessageBox.question(
+            self.viewer,
+            '确认删除',
+            '是否删除本地漫画（到回收站）',
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No
+        )
+        return reply == QMessageBox.Yes

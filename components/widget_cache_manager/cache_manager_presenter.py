@@ -38,7 +38,11 @@ class CacheManagerPresenter(QObject):
 
     def _bind_signal(self):
         """绑定信号"""
-        self.viewer.RefreshCache.connect(self.CacheRefresh.emit)
-        self.viewer.MatchCache.connect(self.CacheMatch.emit)
-        self.viewer.DeleteUselessCache.connect(self.CacheDeleteUseless.emit)
-        self.viewer.ClearCache.connect(self.CacheClear.emit)
+        signal_slots = (
+            (self.viewer.RefreshCache, self.CacheRefresh.emit),
+            (self.viewer.MatchCache, self.CacheMatch.emit),
+            (self.viewer.DeleteUselessCache, self.CacheDeleteUseless.emit),
+            (self.viewer.ClearCache, self.CacheClear.emit),
+        )
+        for signal, slot in signal_slots:
+            signal.connect(slot)

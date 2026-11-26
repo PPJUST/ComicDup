@@ -1,8 +1,8 @@
 from PySide6.QtWidgets import QApplication
 
-from setting_comic_model import SettingComicModel
-from setting_comic_presenter import SettingComicPresenter
-from setting_comic_viewer import SettingComicViewer
+from components.widget_setting_comic.setting_comic_model import SettingComicModel
+from components.widget_setting_comic.setting_comic_presenter import SettingComicPresenter
+from components.widget_setting_comic.setting_comic_viewer import SettingComicViewer
 
 app_ = QApplication()
 viewer = SettingComicViewer()

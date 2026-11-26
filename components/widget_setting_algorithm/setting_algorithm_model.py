@@ -1,48 +1,51 @@
-import math
-
 from common.class_config import TYPES_HASH_ALGORITHM, TYPES_ENHANCE_ALGORITHM
-from common.function_config import CONFIG_FILE, check_config_exists, SettingBasicAlgorithm, SettingEnhanceAlgorithm, \
-    SettingSimilarThreshold, SettingHashLength, SettingIsEnhanceAlgorithm
+from common.function_config import (
+    CONFIG_FILE,
+    SettingBasicAlgorithm,
+    SettingEnhanceAlgorithm,
+    SettingHashLength,
+    SettingIsEnhanceAlgorithm,
+    SettingSimilarThreshold,
+    check_config_exists,
+)
 
 
 class SettingAlgorithmModel:
     """设置模块（相似算法设置项）的模型组件"""
 
     def __init__(self):
-        # 检查配置文件是否存在
         check_config_exists()
 
-        # 实例设置项子类
-        self.setting_asic_algorithm = SettingBasicAlgorithm(CONFIG_FILE)
+        self.setting_basic_algorithm = SettingBasicAlgorithm(CONFIG_FILE)
         self.setting_is_enhance_algorithm = SettingIsEnhanceAlgorithm(CONFIG_FILE)
         self.setting_enhance_algorithm = SettingEnhanceAlgorithm(CONFIG_FILE)
         self.setting_similar_threshold = SettingSimilarThreshold(CONFIG_FILE)
         self.setting_hash_length = SettingHashLength(CONFIG_FILE)
 
-    def convert_percentage_to_distance(self, percentage: int, hash_length: int):
-        """转换相似百分比为汉明距离"""
-        # 将百分比转换为小数
+    def convert_percentage_to_distance(self, percentage: int, hash_length: int) -> int:
+        """把相似度百分比转换为汉明距离"""
         similarity = percentage / 100.0
+        max_distance = hash_length // 2
 
-        # 非线性转换：使用指数函数实现非线性关系
-        # 当相似度接近100%时，汉明距离迅速趋近于0
-        # 当相似度降低时，汉明距离增长速度加快
-        max_distance = hash_length // 2  # 最大有意义的距离
-        distance = max_distance * (1 - math.pow(similarity, 3))
-
-        # 确保距离在有效范围内并转换为整数
+        # 相似度越高，距离越小；接近 100% 时距离下降更快。
+        distance = max_distance * (1 - similarity ** 3)
         distance = int(round(distance))
-        return max(0, min(distance, max_distance))
+
+        if distance < 0:
+            return 0
+        if distance > max_distance:
+            return max_distance
+        return distance
 
     def get_basic_algorithm(self) -> TYPES_HASH_ALGORITHM:
-        return self.setting_asic_algorithm.read()
+        return self.setting_basic_algorithm.read()
 
     def get_basic_algorithm_text(self) -> str:
-        algorithms = self.get_basic_algorithm()
-        return algorithms.text
+        algorithm = self.get_basic_algorithm()
+        return algorithm.text
 
     def set_basic_algorithm(self, algorithm: TYPES_HASH_ALGORITHM):
-        self.setting_asic_algorithm.set(algorithm)
+        self.setting_basic_algorithm.set(algorithm)
 
     def get_is_enhance_algorithm(self) -> bool:
         return self.setting_is_enhance_algorithm.read()
@@ -54,8 +57,8 @@ class SettingAlgorithmModel:
         return self.setting_enhance_algorithm.read()
 
     def get_enhance_algorithm_text(self) -> str:
-        algorithms = self.get_enhance_algorithm()
-        return algorithms.text
+        algorithm = self.get_enhance_algorithm()
+        return algorithm.text
 
     def set_enhance_algorithm(self, algorithm: TYPES_ENHANCE_ALGORITHM):
         self.setting_enhance_algorithm.set(algorithm)
@@ -63,7 +66,7 @@ class SettingAlgorithmModel:
     def get_similar_threshold(self) -> int:
         return self.setting_similar_threshold.read()
 
-    def get_hamming_distance(self):
+    def get_hamming_distance(self) -> int:
         """获取汉明距离（由相似度百分比换算）"""
         similar_percentage = self.get_similar_threshold()
         hash_length = self.get_hash_length()

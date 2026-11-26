@@ -1,12 +1,24 @@
 from PySide6.QtWidgets import QApplication
 
-from similar_group_preview_model import SimilarGroupPreviewModel
-from similar_group_preview_presenter import SimilarGroupPreviewPresenter
-from similar_group_preview_viewer import SimilarGroupPreviewViewer
+from components.widget_assembler_comics_preview.widget_similar_group_preview import SimilarGroupPreviewPresenter
+from components.widget_assembler_comics_preview.widget_similar_group_preview.similar_group_preview_model import (
+    SimilarGroupPreviewModel,
+)
+from components.widget_assembler_comics_preview.widget_similar_group_preview.similar_group_preview_viewer import (
+    SimilarGroupPreviewViewer,
+)
 
-app_ = QApplication()
-viewer = SimilarGroupPreviewViewer()
-model = SimilarGroupPreviewModel()
-presenter = SimilarGroupPreviewPresenter(viewer, model)
-viewer.show()
-app_.exec()
+
+def main():
+    """手动查看相似组预览界面"""
+    app = QApplication([])
+    viewer = SimilarGroupPreviewViewer()
+    model = SimilarGroupPreviewModel()
+    presenter = SimilarGroupPreviewPresenter(viewer, model)
+
+    viewer.show()
+    app.exec()
+
+
+if __name__ == '__main__':
+    main()

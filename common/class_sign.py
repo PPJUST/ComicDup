@@ -1,5 +1,11 @@
+# 操作状态相关的类
+
+
 class SignStatus:
-    """操作状态标识"""
+    """操作状态标识
+
+    每个嵌套类表示一种操作状态，text 是界面显示的文本。
+    """
 
     class Pending:
         """待处理"""
@@ -14,4 +20,8 @@ class SignStatus:
         text = 'Partial'
 
 
-TYPE_SIGN_STATUS = (SignStatus.Pending, SignStatus.Completed, SignStatus.Partial)
+TYPE_SIGN_STATUS = (
+    SignStatus.Pending,
+    SignStatus.Completed,
+    SignStatus.Partial,
+)

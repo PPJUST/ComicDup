@@ -25,13 +25,30 @@ KEY_FINGERPRINT = 'fingerprint'  # 文件指纹（格式为文件大小bytes+内
 
 CONVERT_KEY = '|'  # 用于列表与字符串相互转换的分隔符
 
+# 查询时固定列顺序，避免依赖数据库建表时的字段顺序
+DB_COLUMNS = (
+    KEY_FILEPATH,
+    KEY_FILENAME,
+    KEY_FILETITLE,
+    KEY_PARENT_DIRPATH,
+    KEY_FILESIZE_BYTES,
+    KEY_EXTRACTED_FILESIZE_BYTES,
+    KEY_FILETYPE,
+    KEY_MODIFIED_TIME,
+    KEY_PAGE_PATHS,
+    KEY_PAGE_COUNT,
+    KEY_PREVIEW_PATH,
+    KEY_FINGERPRINT,
+)
+DB_COLUMNS_SQL = ', '.join(DB_COLUMNS)
 
-def convert_list_to_str(lst: Union[list, tuple]):
+
+def convert_list_to_str(lst: Union[list, tuple]) -> str:
     """将列表转换为字符串"""
     return CONVERT_KEY.join(lst)
 
 
-def convert_str_to_list(str_: str):
+def convert_str_to_list(str_: str) -> list:
     """将字符串还原为列表"""
     return str_.split(CONVERT_KEY)
 
@@ -48,146 +65,123 @@ class DBComicInfo:
 
     @staticmethod
     def check_exist(db_file: str = DB_FILEPATH):
-        """检查初始数据库是否存在"""
-        if not os.path.exists(db_file):
-            conn = sqlite3.connect(db_file)
-            cursor = conn.cursor()
-            cursor.execute(f'CREATE TABLE IF NOT EXISTS {TABLE_NAME} '  # 表名
-                           f'({KEY_FILEPATH} TEXT Primary KEY,'  # 文件路径
-                           f'{KEY_FILENAME} TEXT,'  # 文件名（含扩展名）
-                           f'{KEY_FILETITLE} TEXT,'  # 文件标题（不含扩展名）
-                           f'{KEY_PARENT_DIRPATH} TEXT,'  # 文件父级路径
-                           f'{KEY_FILESIZE_BYTES} INTEGER,'  # 文件大小（字节）
-                           f'{KEY_EXTRACTED_FILESIZE_BYTES} INTEGER,'  # 文件真实大小（字节）
-                           f'{KEY_FILETYPE} TEXT,'  # 文件类型
-                           f'{KEY_MODIFIED_TIME} REAL,'  # 文件修改时间（自纪元以来的秒数）
-                           f'{KEY_PAGE_PATHS} TEXT,'  # 内部文件路径
-                           f'{KEY_PAGE_COUNT} INTEGER,'  # 页数
-                           f'{KEY_PREVIEW_PATH} TEXT,'  # 预览小图本地路径
-                           f'{KEY_FINGERPRINT} TEXT'  # 文件指纹 
-                           f')')
+        """检查初始数据库是否存在，不存在则建表"""
+        if os.path.exists(db_file):
+            return
 
+        conn = sqlite3.connect(db_file)
+        try:
+            cursor = conn.cursor()
+            sql = (
+                f'CREATE TABLE IF NOT EXISTS {TABLE_NAME} ('
+                f'{KEY_FILEPATH} TEXT PRIMARY KEY, '
+                f'{KEY_FILENAME} TEXT, '
+                f'{KEY_FILETITLE} TEXT, '
+                f'{KEY_PARENT_DIRPATH} TEXT, '
+                f'{KEY_FILESIZE_BYTES} INTEGER, '
+                f'{KEY_EXTRACTED_FILESIZE_BYTES} INTEGER, '
+                f'{KEY_FILETYPE} TEXT, '
+                f'{KEY_MODIFIED_TIME} REAL, '
+                f'{KEY_PAGE_PATHS} TEXT, '
+                f'{KEY_PAGE_COUNT} INTEGER, '
+                f'{KEY_PREVIEW_PATH} TEXT, '
+                f'{KEY_FINGERPRINT} TEXT'
+                ')'
+            )
+            cursor.execute(sql)
             conn.commit()
             cursor.close()
+        finally:
             conn.close()
+
+    # ---------- 私有辅助方法 ----------
+
+    def _insert_comic_path(self, comic_path: str):
+        """插入主键记录，已存在时忽略"""
+        sql = f'INSERT OR IGNORE INTO {TABLE_NAME} ({KEY_FILEPATH}) VALUES (?)'
+        self.cursor.execute(sql, (comic_path,))
+
+    @staticmethod
+    def _get_comic_values(comic_info: ComicInfoBase, include_preview_path: bool) -> dict:
+        """把漫画信息对象转换为数据库字段字典"""
+        values = {
+            KEY_FILENAME: comic_info.filename,
+            KEY_FILETITLE: comic_info.filetitle,
+            KEY_PARENT_DIRPATH: comic_info.parent_dirpath,
+            KEY_FILESIZE_BYTES: comic_info.filesize_bytes,
+            KEY_EXTRACTED_FILESIZE_BYTES: comic_info.get_extracted_filesize_bytes(),
+            KEY_FILETYPE: comic_info.filetype.text,
+            KEY_MODIFIED_TIME: comic_info.modified_time,
+            KEY_PAGE_PATHS: convert_list_to_str(comic_info.page_paths),
+            KEY_PAGE_COUNT: comic_info.page_count,
+            KEY_FINGERPRINT: comic_info.fingerprint,
+        }
+        # 新增时不写入预览图路径，预览图在找到相似组时再生成
+        if include_preview_path:
+            values[KEY_PREVIEW_PATH] = comic_info.preview_path
+        return values
+
+    @staticmethod
+    def _row_to_dict(row) -> dict:
+        """把查询结果行转换为字段名-字段值的字典"""
+        result = {}
+        for index, column in enumerate(DB_COLUMNS):
+            result[column] = row[index]
+        return result
+
+    @staticmethod
+    def _build_comic_info(row_dict: dict, comic_path: str) -> ComicInfoBase:
+        """根据数据库记录还原漫画信息类"""
+        filetype_str = row_dict[KEY_FILETYPE]
+        if filetype_str == FileType.Folder.text:
+            comic_info = FolderComicInfo(comic_path, db_model=True)
+            is_archive = False
+        elif filetype_str == FileType.Archive.text:
+            comic_info = ArchiveComicInfo(comic_path, db_model=True)
+            is_archive = True
+        else:
+            raise Exception('漫画文件类型错误')
+
+        comic_info.update_filesize(row_dict[KEY_FILESIZE_BYTES])
+        if is_archive:
+            comic_info.update_extracted_filesize_bytes(row_dict[KEY_EXTRACTED_FILESIZE_BYTES])
+        comic_info.update_modified_time(row_dict[KEY_MODIFIED_TIME])
+        comic_info.update_page_paths(convert_str_to_list(row_dict[KEY_PAGE_PATHS]))
+        comic_info.update_preview_path(row_dict[KEY_PREVIEW_PATH])
+        comic_info.update_fingerprint(row_dict[KEY_FINGERPRINT])
+        comic_info.update_filetitle(row_dict[KEY_FILETITLE])
+        return comic_info
+
+    # ---------- 写入与更新 ----------
 
     def add(self, comic_info: ComicInfoBase):
         """添加/更新记录"""
         comic_path = os.path.normpath(comic_info.filepath)
         print('新增漫画信息记录到数据库', comic_info, comic_path)
 
-        self.cursor.execute(f'INSERT OR IGNORE INTO {TABLE_NAME} ({KEY_FILEPATH}) VALUES ("{comic_path}")')
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILENAME} = "{comic_info.filename}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILETITLE} = "{comic_info.filetitle}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PARENT_DIRPATH} = "{comic_info.parent_dirpath}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILESIZE_BYTES} = "{comic_info.filesize_bytes}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.cursor.execute(
-            f'UPDATE {TABLE_NAME} SET {KEY_EXTRACTED_FILESIZE_BYTES} = "{comic_info.get_extracted_filesize_bytes()}" '
-            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        filetype = comic_info.filetype
-        filetype_str = filetype.text
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILETYPE} = "{filetype_str}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_MODIFIED_TIME} = "{comic_info.modified_time}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        # 内部文件路径进行特殊处理
-        paths = comic_info.page_paths
-        str_paths = convert_list_to_str(paths)
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PAGE_PATHS} = "{str_paths}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PAGE_COUNT} = "{comic_info.page_count}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        """调整 不在新增时生成预览图，而在找到相似组时才生成对应预览图
-        # 如果漫画预览图不存在或已失效，则需要重新生成预览图
-        check_preview = comic_info.preview_path
-        if not check_preview or not os.path.exists(check_preview):
-            comic_info.save_preview_image()
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PREVIEW_PATH} = "{comic_info.preview_path}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-        """
-
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FINGERPRINT} = "{comic_info.fingerprint}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        self.conn.commit()
+        self._insert_comic_path(comic_path)
+        values = self._get_comic_values(comic_info, include_preview_path=False)
+        self._update_comic_values(comic_path, values)
 
     def refresh(self, comic_info: ComicInfoBase):
         """刷新数据库项目"""
-        # 该方法在使用刷新数据库功能时使用，类似于上面的add方法，但是需要手动通过文件指纹判断漫画是否有变动
+        # 该方法在刷新数据库时使用，通过文件指纹判断漫画是否有变动
         comic_path = os.path.normpath(comic_info.filepath)
-
-        self.cursor.execute(f'SELECT {KEY_FINGERPRINT} FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = "{comic_path}"')
-        old_fingerprint = self.cursor.fetchone()[0]
+        old_fingerprint = self._get_fingerprint(comic_path)
         if old_fingerprint == comic_info.fingerprint:
             return
-        else:
-            """调整 不在新增时生成预览图，而在找到相似组时才生成对应预览图
-            comic_info.save_preview_image()  # 刷新方法并不会生成新的预览图，所以需要手动调用
-            """
 
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILENAME} = "{comic_info.filename}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILETITLE} = "{comic_info.filetitle}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PARENT_DIRPATH} = "{comic_info.parent_dirpath}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILESIZE_BYTES} = "{comic_info.filesize_bytes}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(
-                f'UPDATE {TABLE_NAME} SET {KEY_EXTRACTED_FILESIZE_BYTES} = "{comic_info.get_extracted_filesize_bytes()}" '
-                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            filetype = comic_info.filetype
-            filetype_str = filetype.text
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FILETYPE} = "{filetype_str}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_MODIFIED_TIME} = "{comic_info.modified_time}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            # 内部文件路径进行特殊处理
-            paths = comic_info.page_paths
-            str_paths = convert_list_to_str(paths)
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PAGE_PATHS} = "{str_paths}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PAGE_COUNT} = "{comic_info.page_count}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PREVIEW_PATH} = "{comic_info.preview_path}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_FINGERPRINT} = "{comic_info.fingerprint}" '
-                                f'WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-            self.conn.commit()
+        # 刷新方法中不会生成新的预览图，需要由调用方手动准备预览图路径
+        values = self._get_comic_values(comic_info, include_preview_path=True)
+        self._update_comic_values(comic_path, values)
 
     def update_comic_moved(self, comic_info: ComicInfoBase):
         """更新数据库中已移动路径的漫画，更新其最新路径（仅更新数据库中的第一个匹配项）
         :return: 返回在数据库中被删除的路径"""
         print('更新已移动的漫画信息记录到数据库', comic_info, comic_info.filepath)
-        # 提取漫画数据库中文件指纹对应的路径
         comic_paths_db = self.get_comic_paths_by_fingerprint(comic_info.fingerprint)
-        # 更新首个不存在路径的数据，并删除该失效项
-        comic_path_deleted = ''  # 被删除的漫画路径
+
+        comic_path_deleted = ''
         for path in comic_paths_db:
             if not os.path.exists(path):
                 comic_path_deleted = path
@@ -198,220 +192,140 @@ class DBComicInfo:
 
     def update_preview_path(self, comic_path: str, preview_path: str):
         """设置漫画的预览图路径"""
-        self.cursor.execute(f'UPDATE {TABLE_NAME} SET {KEY_PREVIEW_PATH} = "{preview_path}" '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}"')
+        sql = f'UPDATE {TABLE_NAME} SET {KEY_PREVIEW_PATH} = ? WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, (preview_path, comic_path))
         self.conn.commit()
 
     def delete(self, comic_path: str):
         """删除记录"""
         comic_path = os.path.normpath(comic_path)
-
-        # 路径外的引号必须使用“双引号，防止字符串自动转换引号导致出错（Windows文件名可以带'而不能带"）
-        self.cursor.execute(f'''DELETE FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = "{comic_path}"''')
-
+        sql = f'DELETE FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, (comic_path,))
         self.conn.commit()
 
     def delete_useless_items(self):
         """删除无效的项目"""
-        self.cursor.execute(f'SELECT {KEY_FILEPATH} FROM {TABLE_NAME}')
-        comic_paths = [path[0] for path in self.cursor.fetchall()]
-        for path in comic_paths:
+        for path in self.get_comic_paths():
             if not os.path.exists(path):
                 self.delete(path)
 
+    def clear(self):
+        """清空数据库"""
+        self.cursor.execute(f'DELETE FROM {TABLE_NAME}')
+        self.conn.commit()
+        self._vacuum()
+
+    # ---------- 查询 ----------
+
     def get_comic_paths(self) -> list:
         """获取存储的所有漫画路径"""
-        self.cursor.execute(f'SELECT {KEY_FILEPATH} FROM {TABLE_NAME}')
-        comic_paths = [path[0] for path in self.cursor.fetchall()]
-        return comic_paths
+        sql = f'SELECT {KEY_FILEPATH} FROM {TABLE_NAME}'
+        self.cursor.execute(sql)
+        rows = self.cursor.fetchall()
+        paths = []
+        for row in rows:
+            paths.append(row[0])
+        return paths
 
     def get_comic_info_by_comic_path(self, comic_path: str):
         """根据漫画文件路径获取漫画信息类"""
         comic_path = os.path.normpath(comic_path)
-
-        self.cursor.execute(f'SELECT * FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = "{comic_path}"')
-
-        # 获取列名
-        columns = [desc[0] for desc in self.cursor.description]
-
-        # 获取结果列表
-        result = self.cursor.fetchone()
-
-        # 未匹配到数据时，返回空
-        if not result:
+        sql = f'SELECT {DB_COLUMNS_SQL} FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, (comic_path,))
+        row = self.cursor.fetchone()
+        if not row:
             print('漫画信息数据库匹配失败', comic_path)
             return None
 
-        # 转换为漫画信息类
-        result_dict = dict(zip(columns, result))  # 先转为键名-键值的字典格式
-        # 提取漫画文件类型，生成漫画信息类实例
-        filetype_str = result_dict[KEY_FILETYPE]
-        if filetype_str == FileType.Folder.text:
-            filetype_class = FileType.Folder()
-            comic_info = FolderComicInfo(comic_path, db_model=True)
-        elif filetype_str == FileType.Archive.text:
-            filetype_class = FileType.Archive()
-            comic_info = ArchiveComicInfo(comic_path, db_model=True)
-        else:
-            raise Exception('漫画文件类型错误')
-        # 文件大小
-        filesize_bytes = result_dict[KEY_FILESIZE_BYTES]
-        comic_info.update_filesize(filesize_bytes)
-        if isinstance(filetype_class, FileType.Archive) or filetype_class == FileType.Archive:
-            extracted_filesize_bytes = result_dict[KEY_EXTRACTED_FILESIZE_BYTES]
-            comic_info.update_extracted_filesize_bytes(extracted_filesize_bytes)
-        # 文件修改时间
-        modified_time = result_dict[KEY_MODIFIED_TIME]
-        comic_info.update_modified_time(modified_time)
-        # 漫画页路径列表
-        page_paths = convert_str_to_list(result_dict[KEY_PAGE_PATHS])
-        comic_info.update_page_paths(page_paths)
-        # 漫画预览小图路径
-        preview_path = result_dict[KEY_PREVIEW_PATH]
-        comic_info.update_preview_path(preview_path)
-        # 文件指纹
-        fingerprint = result_dict[KEY_FINGERPRINT]
-        comic_info.update_fingerprint(fingerprint)
-        # 文件标题
-        filetitle = result_dict[KEY_FILETITLE]
-        comic_info.update_filetitle(filetitle)
-
-        return comic_info
+        return self._build_comic_info(self._row_to_dict(row), comic_path)
 
     def get_comic_infos(self) -> list:
         """获取所有漫画信息类"""
-        self.cursor.execute(f'SELECT * FROM {TABLE_NAME}')
+        sql = f'SELECT {DB_COLUMNS_SQL} FROM {TABLE_NAME}'
+        self.cursor.execute(sql)
 
-        # 获取列名
-        columns = [desc[0] for desc in self.cursor.description]
-
-        # 获取结果列表
-        results = self.cursor.fetchall()
-
-        # 未匹配到数据时，返回空
-        if not results:
-            return []
-
-        # 转换为漫画信息类
         comic_infos = []
-        for result in results:
-            result_dict = dict(zip(columns, result))  # 先转为键名-键值的字典格式
-            # 提取漫画文件路径和文件类型，生成漫画信息类实例
-            filepath = result_dict[KEY_FILEPATH]
-            filetype_str = result_dict[KEY_FILETYPE]
-            if filetype_str == FileType.Folder.text:
-                filetype_class = FileType.Folder()
-                comic_info = FolderComicInfo(filepath, db_model=True)
-            elif filetype_str == FileType.Archive.text:
-                filetype_class = FileType.Archive()
-                comic_info = ArchiveComicInfo(filepath, db_model=True)
-            else:
-                raise Exception('漫画文件类型错误')
-            # 文件大小
-            filesize_bytes = result_dict[KEY_FILESIZE_BYTES]
-            comic_info.update_filesize(filesize_bytes)
-            if isinstance(filetype_class, FileType.Archive) or filetype_class == FileType.Archive:
-                extracted_filesize_bytes = result_dict[KEY_EXTRACTED_FILESIZE_BYTES]
-                comic_info.update_extracted_filesize_bytes(extracted_filesize_bytes)
-            # 文件修改时间
-            modified_time = result_dict[KEY_MODIFIED_TIME]
-            comic_info.update_modified_time(modified_time)
-            # 漫画页路径列表
-            page_paths = convert_str_to_list(result_dict[KEY_PAGE_PATHS])
-            comic_info.update_page_paths(page_paths)
-            # 漫画预览小图路径
-            preview_path = result_dict[KEY_PREVIEW_PATH]
-            comic_info.update_preview_path(preview_path)
-            # 文件指纹
-            fingerprint = result_dict[KEY_FINGERPRINT]
-            comic_info.update_fingerprint(fingerprint)
-            # 文件标题
-            filetitle = result_dict[KEY_FILETITLE]
-            comic_info.update_filetitle(filetitle)
-
+        for row in self.cursor.fetchall():
+            row_dict = self._row_to_dict(row)
+            comic_info = self._build_comic_info(row_dict, row_dict[KEY_FILEPATH])
             comic_infos.append(comic_info)
-
         return comic_infos
 
-    def get_comic_paths_by_fingerprint(self, fingerprint: str):
+    def get_comic_paths_by_fingerprint(self, fingerprint: str) -> list:
         """根据文件指纹获取所有漫画路径"""
-        self.cursor.execute(f'SELECT {KEY_FILEPATH} FROM {TABLE_NAME} WHERE {KEY_FINGERPRINT} = "{fingerprint}"')
-        result = self.cursor.fetchall()
-        paths = [item[0] for item in result]
-        paths = list(set(paths))
+        sql = f'SELECT {KEY_FILEPATH} FROM {TABLE_NAME} WHERE {KEY_FINGERPRINT} = ?'
+        self.cursor.execute(sql, (fingerprint,))
+
+        paths = []
+        for row in self.cursor.fetchall():
+            path = row[0]
+            if path not in paths:
+                paths.append(path)
         return paths
 
     def get_fingerprint_list(self) -> List[str]:
         """获取所有项目的指纹"""
-        self.cursor.execute(f'SELECT {KEY_FINGERPRINT} FROM {TABLE_NAME}')
-        result = self.cursor.fetchall()
-        lst = [item[0] for item in result]
-        return lst
+        sql = f'SELECT {KEY_FINGERPRINT} FROM {TABLE_NAME}'
+        self.cursor.execute(sql)
+        fingerprints = []
+        for row in self.cursor.fetchall():
+            fingerprints.append(row[0])
+        return fingerprints
 
     def get_path_fingerprint_list(self) -> List[Tuple[str, str]]:
         """获取所有项目的(路径, 指纹)，用于判断是否已经存在"""
-        self.cursor.execute(f'SELECT {KEY_FILEPATH}, {KEY_FINGERPRINT} FROM {TABLE_NAME}')
-        result = self.cursor.fetchall()
-        return result
+        sql = f'SELECT {KEY_FILEPATH}, {KEY_FINGERPRINT} FROM {TABLE_NAME}'
+        self.cursor.execute(sql)
+        return list(self.cursor.fetchall())
 
-    def get_preview_paths(self):
+    def get_preview_paths(self) -> list:
         """获取所有预览图路径"""
-        self.cursor.execute(f'SELECT {KEY_PREVIEW_PATH} FROM {TABLE_NAME}')
-        result = self.cursor.fetchall()
-        paths = [item[0] for item in result]
-        paths = list(set(paths))
+        sql = f'SELECT {KEY_PREVIEW_PATH} FROM {TABLE_NAME}'
+        self.cursor.execute(sql)
+
+        paths = []
+        for row in self.cursor.fetchall():
+            path = row[0]
+            if path not in paths:
+                paths.append(path)
         return paths
 
     def get_preview_path(self, comic_path: str):
-        """获取所有预览图路径"""
-        self.cursor.execute(f'SELECT {KEY_PREVIEW_PATH} FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = "{comic_path}"')
-        result = self.cursor.fetchone()
-        path = result[0]
-        return path
+        """获取漫画的预览图路径"""
+        sql = f'SELECT {KEY_PREVIEW_PATH} FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, (comic_path,))
+        row = self.cursor.fetchone()
+        if not row:
+            return None
+        return row[0]
 
-    def is_comic_exist(self, comic_path: str, comic_fingerprint: str):
-        """检查漫画在数据库中是否已存在
-        同时使用路径和文件指纹判断"""
-        # 2025.10.19：不在使用该方法判断，单个查询过慢
+    def is_comic_exist(self, comic_path: str, comic_fingerprint: str) -> bool:
+        """检查漫画在数据库中是否已存在，同时使用路径和文件指纹判断"""
+        # 2025.10.19：不再使用该方法判断，单个查询过慢
         comic_path = os.path.normpath(comic_path)
-        self.cursor.execute(f'SELECT 1 FROM {TABLE_NAME} '
-                            f'WHERE {KEY_FILEPATH} = "{comic_path}" '
-                            f'AND {KEY_FINGERPRINT} = "{comic_fingerprint}"')
-        result = self.cursor.fetchone()
-        if result:
-            return True
-        else:
-            return False
+        sql = (f'SELECT 1 FROM {TABLE_NAME} '
+               f'WHERE {KEY_FILEPATH} = ? AND {KEY_FINGERPRINT} = ?')
+        self.cursor.execute(sql, (comic_path, comic_fingerprint))
+        return self.cursor.fetchone() is not None
 
-    def is_comic_moved(self, comic_fingerprint: str, comic_path: str):
-        """检查已存在的漫画指纹，其对应的漫画路径是否已移动
-        根据传入的漫画路径进行判断"""
+    def is_comic_moved(self, comic_fingerprint: str, comic_path: str) -> bool:
+        """检查已存在的漫画指纹，其对应的漫画路径是否已移动"""
         comic_path = os.path.normpath(comic_path)
-        # 获取数据库中指纹对应的漫画路径列表
         comic_paths_in_db = self.get_comic_paths_by_fingerprint(comic_fingerprint)
-        # 与传入路径匹配
-        is_path_exist = not comic_path in comic_paths_in_db
+        return comic_path not in comic_paths_in_db
 
-        return is_path_exist
-
-    def is_comic_path_exist(self, comic_path: str):
+    def is_comic_path_exist(self, comic_path: str) -> bool:
         """检查漫画路径在数据库中是否已存在"""
         comic_path = os.path.normpath(comic_path)
-        self.cursor.execute(f'SELECT 1 FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = "{comic_path}"')
-        result = self.cursor.fetchone()
-        if result:
-            return True
-        else:
-            return False
+        sql = f'SELECT 1 FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, (comic_path,))
+        return self.cursor.fetchone() is not None
 
-    def is_comic_exist_by_fingerprint(self, comic_fingerprint: str):
+    def is_comic_exist_by_fingerprint(self, comic_fingerprint: str) -> bool:
         """检查漫画指纹在数据库中是否已存在"""
-        self.cursor.execute(f'SELECT 1 FROM {TABLE_NAME} WHERE {KEY_FINGERPRINT} = "{comic_fingerprint}"')
-        result = self.cursor.fetchone()
-        if result:
-            return True
-        else:
-            return False
+        sql = f'SELECT 1 FROM {TABLE_NAME} WHERE {KEY_FINGERPRINT} = ?'
+        self.cursor.execute(sql, (comic_fingerprint,))
+        return self.cursor.fetchone() is not None
 
     def get_info_item_count(self) -> int:
         """统计数据库中记录的漫画数量"""
@@ -422,20 +336,35 @@ class DBComicInfo:
     def get_info_db_size(self) -> str:
         """获取数据库文件大小"""
         size_bytes = os.path.getsize(self.db_filepath)
-        size = lzytools.file.format_bytes_size(size_bytes)
-        return size
+        return lzytools.file.format_bytes_size(size_bytes)
 
     def get_info_update_time(self) -> str:
         """获取数据库文件最后修改时间"""
         modified_time = os.path.getmtime(self.db_filepath)
-        modified_time_str = lzytools.time.convert_duration_to_date(modified_time)
-        return modified_time_str
+        return lzytools.time.convert_duration_to_date(modified_time)
 
-    def clear(self):
-        """清空数据库"""
-        self.cursor.execute(f"DELETE FROM {TABLE_NAME};")
+    def _update_comic_values(self, comic_path: str, values: dict):
+        """按主键更新漫画字段"""
+        set_items = []
+        params = []
+        for key in values:
+            set_items.append(f'{key} = ?')
+            params.append(values[key])
+        params.append(comic_path)
+
+        set_sql = ', '.join(set_items)
+        sql = f'UPDATE {TABLE_NAME} SET {set_sql} WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, params)
         self.conn.commit()
-        self._vacuum()
+
+    def _get_fingerprint(self, comic_path: str):
+        """获取指定路径的文件指纹"""
+        sql = f'SELECT {KEY_FINGERPRINT} FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = ?'
+        self.cursor.execute(sql, (comic_path,))
+        row = self.cursor.fetchone()
+        if not row:
+            return None
+        return row[0]
 
     def _vacuum(self):
         """手动清除空闲列表数据"""

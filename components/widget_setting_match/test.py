@@ -1,8 +1,8 @@
 from PySide6.QtWidgets import QApplication
 
-from setting_match_model import SettingMatchModel
-from setting_match_presenter import SettingMatchPresenter
-from setting_match_viewer import SettingMatchViewer
+from components.widget_setting_match.setting_match_model import SettingMatchModel
+from components.widget_setting_match.setting_match_presenter import SettingMatchPresenter
+from components.widget_setting_match.setting_match_viewer import SettingMatchViewer
 
 app_ = QApplication()
 viewer = SettingMatchViewer()

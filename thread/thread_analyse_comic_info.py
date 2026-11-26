@@ -34,6 +34,7 @@ class ThreadAnalyseComicInfo(ThreadPattern):
         return self.comic_info_dict
 
     def set_comics(self, comics: list):
+        """设置需要分析的漫画路径列表，并按自然排序"""
         self.comics = natsort.os_sorted(comics)
 
     def run(self):
@@ -41,33 +42,48 @@ class ThreadAnalyseComicInfo(ThreadPattern):
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '开始分析漫画信息')
         print(f'启动线程池 分析漫画信息，线程数量：{self.max_workers}')
 
-        total = len(self.comics)
-        if total == 0:
+        if not self.comics:
             self._finish_analyse()
             return
 
-        # 使用线程池进行并发处理
-        completed_count = 0
-        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            # 提交所有任务
-            futures = {executor.submit(self._analyse, comic_path): comic_path for comic_path in self.comics}
+        self._analyse_all_comics()
+        self._finish_analyse()
 
-            # 处理完成的任务
+    def _analyse_all_comics(self):
+        """使用线程池分析所有漫画，并收集分析结果"""
+        total = len(self.comics)
+        completed_count = 0
+
+        # 手动管理线程池，便于在停止时取消尚未开始的任务
+        executor = ThreadPoolExecutor(max_workers=self.max_workers)
+        try:
+            # 提交任务，并记录每个任务对应的漫画路径
+            futures = {}
+            for comic_path in self.comics:
+                future = executor.submit(self._analyse, comic_path)
+                futures[future] = comic_path
+
+            # 按完成顺序收集结果
             for future in as_completed(futures):
                 if self._is_stop:
-                    executor.shutdown(wait=False, cancel_futures=True)
                     break
 
                 comic_path = futures[future]
                 try:
                     comic_info = future.result()
-                    self.comic_info_dict[comic_path] = comic_info
-                    completed_count += 1
-                    self.SignalRate.emit(f'{completed_count}/{total}')
                 except Exception as e:
-                    self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, f'分析{comic_path}失败：{str(e)}')
+                    self.SignalRuntimeInfo.emit(
+                        TypeRuntimeInfo.Warning,
+                        f'分析{comic_path}失败：{str(e)}'
+                    )
+                    continue
 
-            self._finish_analyse()
+                self.comic_info_dict[comic_path] = comic_info
+                completed_count += 1
+                self.SignalRate.emit(f'{completed_count}/{total}')
+        finally:
+            # 停止时取消尚未开始的任务；已开始的任务等待其完成
+            executor.shutdown(wait=True, cancel_futures=self._is_stop)
 
     def _finish_analyse(self):
         """完成分析后的处理"""
@@ -77,14 +93,14 @@ class ThreadAnalyseComicInfo(ThreadPattern):
         self.finished()
 
     def _analyse(self, comic_path: str):
-        """分析漫画信息（供线程池调用）"""
+        """分析单本漫画信息（供线程池调用）"""
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'开始分析：{comic_path}')
-        # 根据不同漫画类型，实例化不同的漫画信息类
-        if os.path.isdir(comic_path):
-            comic_info = FolderComicInfo(comic_path)
-        elif os.path.isfile(comic_path):
-            comic_info = ArchiveComicInfo(comic_path)
-        else:
-            raise Exception(f'{comic_path} 类型错误')
 
-        return comic_info
+        # 根据漫画类型实例化对应的信息类
+        if os.path.isdir(comic_path):
+            return FolderComicInfo(comic_path)
+
+        if os.path.isfile(comic_path):
+            return ArchiveComicInfo(comic_path)
+
+        raise ValueError(f'{comic_path} 类型错误，不是文件夹或文件')

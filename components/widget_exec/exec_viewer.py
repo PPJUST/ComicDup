@@ -1,11 +1,12 @@
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QWidget, QApplication
+from PySide6.QtWidgets import QWidget
 
 from components.widget_exec.res.ui_exec import Ui_Form
 
 
 class ExecViewer(QWidget):
-    """执行模块的界面组件"""
+    """执行模块的界面组件。"""
+
     Start = Signal(name="开始查重")
     Stop = Signal(name="停止查重")
     LoadLastResult = Signal(name="加载上次结果")
@@ -16,38 +17,47 @@ class ExecViewer(QWidget):
         self.ui = Ui_Form()
         self.ui.setupUi(self)
 
-        self.ui.pushButton_stop.setEnabled(False)
-
-        # 设置图标
-        self._set_icon()
-
-        # 绑定信号
-        self.ui.pushButton_start.clicked.connect(self.Start.emit)
-        self.ui.pushButton_stop.clicked.connect(self.Stop.emit)
-        self.ui.pushButton_load_last_result.clicked.connect(self.LoadLastResult.emit)
-        self.ui.pushButton_info.clicked.connect(self.OpenAbout.emit)
+        self.set_button_state_end()
+        self._bind_signal()
 
     def set_button_state_start(self):
         """设置按钮状态-启动匹配状态"""
-        self.ui.pushButton_start.setEnabled(False)
-        self.ui.pushButton_stop.setEnabled(True)
-        self.ui.pushButton_load_last_result.setEnabled(False)
+        button_states = (
+            (self.ui.pushButton_start, False),
+            (self.ui.pushButton_stop, True),
+            (self.ui.pushButton_load_last_result, False),
+        )
+        self._set_buttons_state(button_states)
 
     def set_button_state_end(self):
         """设置按钮状态-结束匹配状态"""
-        self.ui.pushButton_start.setEnabled(True)
-        self.ui.pushButton_stop.setEnabled(False)
-        self.ui.pushButton_load_last_result.setEnabled(True)
+        button_states = (
+            (self.ui.pushButton_start, True),
+            (self.ui.pushButton_stop, False),
+            (self.ui.pushButton_load_last_result, True),
+        )
+        self._set_buttons_state(button_states)
 
-    def _set_icon(self):
-        """设置图标"""
-        # self.ui.pushButton_start.setIcon()
-        # self.ui.pushButton_stop.setIcon()
-        # self.ui.pushButton_load_last_result.setIcon()
-        # self.ui.pushButton_info.setIcon()
+    def _bind_signal(self):
+        """绑定控件信号"""
+        signal_slots = (
+            (self.ui.pushButton_start.clicked, self.Start.emit),
+            (self.ui.pushButton_stop.clicked, self.Stop.emit),
+            (self.ui.pushButton_load_last_result.clicked, self.LoadLastResult.emit),
+            (self.ui.pushButton_info.clicked, self.OpenAbout.emit),
+        )
+        for signal, slot in signal_slots:
+            signal.connect(slot)
+
+    def _set_buttons_state(self, button_states):
+        """批量设置按钮的启用状态"""
+        for button, is_enable in button_states:
+            button.setEnabled(is_enable)
 
 
 if __name__ == "__main__":
+    from PySide6.QtWidgets import QApplication
+
     app_ = QApplication()
     program_ui = ExecViewer()
     program_ui.show()

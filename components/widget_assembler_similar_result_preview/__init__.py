@@ -6,5 +6,4 @@ from .widget_similar_result_preview import SimilarResultPreviewPresenter
 
 
 def get_assembler() -> AssemblerSimilarResultPreview:
-    _assembler = AssemblerSimilarResultPreview()
-    return _assembler
+    return AssemblerSimilarResultPreview()

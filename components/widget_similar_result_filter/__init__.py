@@ -6,8 +6,7 @@ from .similar_result_filter_viewer import SimilarResultFilterViewer
 
 
 def get_presenter() -> SimilarResultFilterPresenter:
-    """获取模块的Presenter"""
+    """获取模块的 Presenter。"""
     viewer = SimilarResultFilterViewer()
     model = SimilarResultFilterModel()
-    presenter = SimilarResultFilterPresenter(viewer, model)
-    return presenter
+    return SimilarResultFilterPresenter(viewer, model)

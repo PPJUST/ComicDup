@@ -1,4 +1,2 @@
 class RenameComicModel:
-
-    def __init__(self, ):
-        super().__init__()
+    """重命名漫画对话框的数据组件。"""

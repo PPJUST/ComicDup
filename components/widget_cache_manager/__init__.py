@@ -8,5 +8,4 @@ def get_presenter() -> CacheManagerPresenter:
     """获取模块的Presenter"""
     viewer = CacheManagerViewer()
     model = CacheManagerModel()
-    presenter = CacheManagerPresenter(viewer, model)
-    return presenter
+    return CacheManagerPresenter(viewer, model)

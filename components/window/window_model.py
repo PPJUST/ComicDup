@@ -21,7 +21,7 @@ class WindowModel(QObject):
     """主窗口的模型组件"""
     SignalRuntimeInfo = Signal(object, str, name='运行信息')
 
-    def __init__(self, ):
+    def __init__(self):
         super().__init__()
         # 连接数据库
         self.db_comic_info = DBComicInfo()
@@ -57,8 +57,7 @@ class WindowModel(QObject):
 
     def get_hash_from_image_info(self, image_info: ImageInfoBase, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
         """从图片信息类中读取图片hash值"""
-        hash_ = image_info.get_hash(hash_type, hash_length)
-        return hash_
+        return image_info.get_hash(hash_type, hash_length)
 
     def get_image_info_by_hash(self, hash_: str, hash_type: TYPES_HASH_ALGORITHM):
         """根据hash值获取对应的图片信息类（列表）"""
@@ -79,61 +78,69 @@ class WindowModel(QObject):
         return self.get_comic_info_by_comic_path(comic_path)
 
     def get_comic_info_by_comic_path(self, comic_path: str):
-        """根据漫画路径获取对于的漫画信息类"""
-        comic_info = self.db_comic_info.get_comic_info_by_comic_path(comic_path)
-        return comic_info
+        """根据漫画路径获取对应的漫画信息类"""
+        return self.db_comic_info.get_comic_info_by_comic_path(comic_path)
 
     def get_comic_infos(self):
         """获取所有漫画信息类"""
-        infos = self.db_comic_info.get_comic_infos()
-        return infos
+        return self.db_comic_info.get_comic_infos()
 
     def get_comic_paths(self) -> List[str]:
         """获取数据库中所有的漫画路径"""
-        comics_path_list = self.db_comic_info.get_comic_paths()
-        return comics_path_list
+        return self.db_comic_info.get_comic_paths()
 
     def convert_hash_group_to_comic_info_group(self,
                                                hash_group: List[List[str]],
                                                hash_type: TYPES_HASH_ALGORITHM) -> List[List[ComicInfoBase]]:
         """将hash值组列表转换为对应的漫画组列表"""
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '将hash值相似组转换为对应的漫画路径组')
+
         # hash组格式：[[hash1, hash2, hash3], [hash4, hash5, hash6]]
         # 先转换为漫画路径格式
+        comic_path_group = self._convert_hash_group_to_comic_path_group(hash_group, hash_type)
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'共完成{len(comic_path_group)}组的转换')
+
+        # 然后合并有交集的项目（用于整合组间相似项）
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '合并有交集的相似组')
+        comic_path_group = lzytools.common.merge_intersection_item(comic_path_group)
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'合并为{len(comic_path_group)}组')
+
+        # 最后转换为漫画信息类格式
+        return self._convert_comic_path_group_to_comic_info_group(comic_path_group)
+
+    def _convert_hash_group_to_comic_path_group(self, hash_group: List[List[str]],
+                                                hash_type: TYPES_HASH_ALGORITHM) -> List[List[str]]:
+        """将hash组转换为漫画路径组"""
         comic_path_group = []
         for h_group in hash_group:
-            p_group = set()
+            comic_paths = set()
             for hash_ in h_group:
                 image_infos = self.get_image_info_by_hash(hash_, hash_type)
                 for image_info in image_infos:
-                    comic_path = image_info.belong_comic_path
-                    p_group.add(comic_path)
-            if len(p_group) >= 2:
-                comic_path_group.append(list(p_group))
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'共完成{len(comic_path_group)}组的转换')
-        #  然后合并有交集的项目（用于整合组间相似项）
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'合并有交集的相似组')
-        comic_path_group = lzytools.common.merge_intersection_item(comic_path_group)
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'合并为{len(comic_path_group)}组')
-        # 最后转换为漫画信息类格式
+                    comic_paths.add(image_info.belong_comic_path)
+            if len(comic_paths) >= 2:
+                comic_path_group.append(list(comic_paths))
+        return comic_path_group
+
+    def _convert_comic_path_group_to_comic_info_group(self,
+                                                      comic_path_group: List[List[str]]) -> List[List[ComicInfoBase]]:
+        """将漫画路径组转换为漫画信息类组"""
         comic_info_group = []
-        for cp_group in comic_path_group:
-            ci_group = []
-            for comic_path in cp_group:
+        for comic_paths in comic_path_group:
+            comic_infos = []
+            for comic_path in comic_paths:
                 comic_info = self.get_comic_info_by_comic_path(comic_path)
                 if comic_info:
-                    ci_group.append(comic_info)
-            comic_info_group.append(ci_group)
-
+                    comic_infos.append(comic_info)
+            comic_info_group.append(comic_infos)
         return comic_info_group
 
     def filter_comic_info_group_is_exist(self, comic_info_group: List[List[ComicInfoBase]]):
         """筛选漫画信息类列表，剔除已经不存在的项目"""
         # 漫画组格式：[[ComicInfo1,ComicInfo2,ComicInfo3], [ComicInfo4,ComicInfo5,ComicInfo6]]
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'对相似组进行有效性筛选')
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '对相似组进行有效性筛选')
         comic_info_group_filter = []
         for group in comic_info_group:
-            group: List[ComicInfoBase]
             group_filter = []
             for comic_info in group:
                 path = comic_info.filepath
@@ -143,17 +150,16 @@ class WindowModel(QObject):
                 group_filter = natsort.os_sorted(group_filter)  # 进行一次路径排序，便于后续显示
                 comic_info_group_filter.append(group_filter)
 
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'完成相似组有效性筛选')
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '完成相似组有效性筛选')
         return comic_info_group_filter
 
     def filter_comic_info_group_is_in_search_list(self, comic_info_group: List[List[ComicInfoBase]],
                                                   comic_path_search_list: List[str]):
         """筛选漫画信息类列表，剔除不在搜索列表中的项目"""
         # 漫画组格式：[[ComicInfo1,ComicInfo2,ComicInfo3], [ComicInfo4,ComicInfo5,ComicInfo6]]
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'对相似组进行相关性筛选')
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '对相似组进行相关性筛选')
         comic_info_group_filter = []
         for group in comic_info_group:
-            group: List[ComicInfoBase]
             group_filter = []
             for comic_info in group:
                 path = comic_info.filepath
@@ -162,54 +168,66 @@ class WindowModel(QObject):
             if len(group_filter) >= 2:
                 comic_info_group_filter.append(group_filter)
 
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'完成相似组相关性筛选')
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '完成相似组相关性筛选')
         return comic_info_group_filter
 
     def filter_comic_info_group_is_in_same_parent_folder(self, comic_info_group: List[List[ComicInfoBase]],
                                                          level: int):
         """筛选漫画信息类列表，剔除不在相同n层父目录下的项目"""
         # 漫画组格式：[[ComicInfo1,ComicInfo2,ComicInfo3], [ComicInfo4,ComicInfo5,ComicInfo6]]
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'对相似组进行相关性筛选')
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '对相似组进行相关性筛选')
         comic_info_group_filter = []
         for group in comic_info_group:
-            group: List[ComicInfoBase]
             group_filter = []
             # 先提取组中所有项目的文件路径
-            filepaths = [i.filepath for i in group]
+            filepaths = []
+            for comic_info in group:
+                filepaths.append(comic_info.filepath)
+
             # 然后提取出文件路径列表中的上n层父目录路径
             parent_folders = []
-            for i in filepaths:
-                path = Path(i)
-                max_index = len(path.parents) - 1
-                if level > max_index:
-                    p_path = path.parents[max_index]  # 超限返回根目录
-                else:
-                    p_path = path.parents[level - 1]
-                parent_folders.append(str(p_path))
+            for filepath in filepaths:
+                parent_folders.append(self._get_parent_folder(filepath, level))
+
             # 然后提取出父目录路径列表中存在父子关系、相同项的项
-            parent_folders_filter = set()
-            for p_1 in parent_folders:
-                if parent_folders.count(p_1) >= 2:  # 相同项
-                    parent_folders_filter.add(p_1)
-                for p_2 in parent_folders:  # 父子关系
-                    if p_2 == p_1:
-                        continue
-                    if p_2 in p_1:
-                        parent_folders_filter.add(p_1)
-                        parent_folders_filter.add(p_2)
+            parent_folders_filter = self._filter_parent_folders(parent_folders)
+
             # 最后逐个匹配文件路径，如果在父目录列表下，则添加进相似组中
             for comic_info in group:
-                path = comic_info.filepath
                 for parent in parent_folders_filter:
-                    if parent in path:
+                    if parent in comic_info.filepath:
                         group_filter.append(comic_info)
                         break
 
             if len(group_filter) >= 2:
                 comic_info_group_filter.append(group_filter)
 
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, f'完成相似组相关性筛选')
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '完成相似组相关性筛选')
         return comic_info_group_filter
+
+    def _get_parent_folder(self, filepath: str, level: int) -> str:
+        """获取文件路径上n层的父目录路径"""
+        path = Path(filepath)
+        max_index = len(path.parents) - 1
+        if level > max_index:
+            parent_path = path.parents[max_index]  # 超限返回根目录
+        else:
+            parent_path = path.parents[level - 1]
+        return str(parent_path)
+
+    def _filter_parent_folders(self, parent_folders: List[str]):
+        """筛选出存在父子关系或重复项的父目录路径"""
+        parent_folders_filter = set()
+        for p_1 in parent_folders:
+            if parent_folders.count(p_1) >= 2:  # 相同项
+                parent_folders_filter.add(p_1)
+            for p_2 in parent_folders:  # 父子关系
+                if p_2 == p_1:
+                    continue
+                if p_2 in p_1:
+                    parent_folders_filter.add(p_1)
+                    parent_folders_filter.add(p_2)
+        return parent_folders_filter
 
     def write_hash_to_comic_info(self, comic_info_group: List[List[ComicInfoBase]],
                                  hash_algorithm: TYPES_HASH_ALGORITHM, hash_length: int):
@@ -263,41 +281,27 @@ class WindowModel(QObject):
 
     def get_comic_db_count_info(self) -> CountInfo:
         """获取漫画数据库统计信息"""
-        item_count = self.db_comic_info.get_info_item_count()
-        filesize = self.db_comic_info.get_info_db_size()
-        update_time = self.db_comic_info.get_info_update_time()
-
-        info_count = CountInfo()
-        info_count.set_item_count(item_count)
-        info_count.set_size_count(filesize)
-        info_count.set_update_time(update_time)
-
-        return info_count
+        return CountInfo(
+            item_count=self.db_comic_info.get_info_item_count(),
+            size_count=self.db_comic_info.get_info_db_size(),
+            update_time=self.db_comic_info.get_info_update_time()
+        )
 
     def get_image_db_count_info(self) -> CountInfo:
         """获取图片数据库统计信息"""
-        item_count = self.db_image_info.get_info_item_count()
-        filesize = self.db_image_info.get_info_db_size()
-        update_time = self.db_image_info.get_info_update_time()
-
-        info_count = CountInfo()
-        info_count.set_item_count(item_count)
-        info_count.set_size_count(filesize)
-        info_count.set_update_time(update_time)
-
-        return info_count
+        return CountInfo(
+            item_count=self.db_image_info.get_info_item_count(),
+            size_count=self.db_image_info.get_info_db_size(),
+            update_time=self.db_image_info.get_info_update_time()
+        )
 
     def get_preview_image_count_info(self) -> CountInfo:
         """获取预览图缓存的统计信息"""
-        item_count = function_cache_preview.get_preview_image_count()
         filesize_bytes = function_cache_preview.get_preview_size()
-        filesize_str = lzytools.file.format_bytes_size(filesize_bytes)
-
-        info_count = CountInfo()
-        info_count.set_item_count(item_count)
-        info_count.set_size_count(filesize_str)
-
-        return info_count
+        return CountInfo(
+            item_count=function_cache_preview.get_preview_image_count(),
+            size_count=lzytools.file.format_bytes_size(filesize_bytes)
+        )
 
     def get_window_size_db(self):
         """获取数据库中的窗口尺寸"""

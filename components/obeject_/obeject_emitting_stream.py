@@ -1,25 +1,20 @@
+# 输出流相关的类
 from PySide6.QtCore import QObject, Signal
 
 
 class ObjectEmittingStream(QObject):
-    """自定义输出流，用于替代 sys.stdout 和 sys.stderr
-    当有内容写入时，通过信号将文本发送出去
+    """将写入的文本通过信号发送出去的输出流。
+
+    打包运行时用于替换 sys.stderr，让 print 输出可以显示在界面上。
     """
-    _instance = None
-    _is_init = False
 
-    def __new__(cls, *args, **kwargs):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
+    TextWritten = Signal(str, name="输出文本")
 
-    TextWritten = Signal(str)
-
-    def write(self, text):
-        """print 语句最终会调用这个方法"""
-        if text and text.strip():
+    def write(self, text: str) -> None:
+        """接收 print 写入的文本，忽略空内容和换行符。"""
+        if text.strip():
             self.TextWritten.emit(text)
 
-    def flush(self):
-        """必须实现，但可以为空"""
+    def flush(self) -> None:
+        """刷新输出流，此处无需处理。"""
         pass

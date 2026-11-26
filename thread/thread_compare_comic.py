@@ -13,6 +13,14 @@ from common.class_config import TYPES_HASH_ALGORITHM, TYPES_ENHANCE_ALGORITHM, F
 from common.class_runtime import TypeRuntimeInfo
 from thread.thread_pattern import ThreadPattern
 
+# 纯色图片的 hash 中 0 的占比过高或过低，均不参与匹配
+MIN_ZERO_RATIO = 0.1
+MAX_ZERO_RATIO = 0.9
+# 相近页数的允许差异比例（以页数较少的一本为基准）
+PAGE_COUNT_DIFF_RATIO = 0.2
+# 估算 hash 中 0 的个数的有效范围时，取汉明距离阈值的一半
+ZERO_COUNT_MARGIN_RATIO = 0.5
+
 
 class ThreadCompareComic(ThreadPattern):
     """子线程-对比漫画信息"""
@@ -27,7 +35,7 @@ class ThreadCompareComic(ThreadPattern):
         # 匹配到的相似漫画组列表
         self.similar_comic_info_groups: List[List[ComicInfoBase]] = []
 
-        # 用于hash匹配的字典，键为虚拟图片路径，值为3种图片hash*3种长度的字典
+        # 用于 hash 匹配的字典，键为虚拟图片路径，值为 3 种图片 hash * 3 种长度的字典
         self.cache_image_hash_dict: Dict[str, Dict[str, str]] = dict()
         # 是否匹配缓存数据
         self.is_match_cache = False
@@ -37,19 +45,19 @@ class ThreadCompareComic(ThreadPattern):
         self.cache_comic_info_list: List[ComicInfoBase] = []
         # 提取的图片数量
         self.extract_pages_count = 0
-        # 匹配的hash值类型
+        # 匹配的 hash 值类型
         self.hash_type: TYPES_HASH_ALGORITHM = None
-        # 匹配的hash值长度
+        # 匹配的 hash 值长度
         self.hash_length: int = 64
-        # 判断hash值相似时的汉明距离阈值
+        # 判断 hash 值相似时的汉明距离阈值
         self.hamming_distance: int = 10
         # 是否仅匹配相同父目录
         self.is_match_same_parent_dir: bool = False
         # 匹配的父目录层级
         self.parent_dir_level: int = 0
-        # 是否使用增强算法再次校验
+        # 是否使用增强算法再次校验（预留参数，暂未参与对比逻辑）
         self.is_use_enhance_algorithm: bool = False
-        # 增强算法类型
+        # 增强算法类型（预留参数，暂未参与对比逻辑）
         self.enhance_algorithm_type: TYPES_ENHANCE_ALGORITHM = None
 
     def initialize(self):
@@ -69,6 +77,8 @@ class ThreadCompareComic(ThreadPattern):
         self.parent_dir_level = 0
         self.is_use_enhance_algorithm = False
         self.enhance_algorithm_type = None
+
+    # ---------- 参数设置 ----------
 
     def get_similar_groups(self):
         """获取匹配到的相似漫画组列表"""
@@ -95,19 +105,19 @@ class ThreadCompareComic(ThreadPattern):
         self.extract_pages_count = extract_pages_count
 
     def set_hash_type(self, hash_type: TYPES_HASH_ALGORITHM):
-        """设置匹配的hash值类型"""
+        """设置匹配的 hash 值类型"""
         self.hash_type = hash_type
 
     def set_hash_length(self, hash_length: int):
-        """设置匹配的hash值长度"""
+        """设置匹配的 hash 值长度"""
         self.hash_length = hash_length
 
     def set_hamming_distance(self, hamming_distance: int):
-        """设置判断hash值相似时的汉明距离阈值"""
+        """设置判断 hash 值相似时的汉明距离阈值"""
         self.hamming_distance = hamming_distance
 
     def set_image_hash_dict(self, image_hash_dict: Dict[str, Dict[str, str]]):
-        """设置用于hash匹配的字典，键为虚拟图片路径，值为3种图片hash*3种长度的字典"""
+        """设置用于 hash 匹配的字典，键为虚拟图片路径，值为 3 种图片 hash * 3 种长度的字典"""
         self.cache_image_hash_dict = image_hash_dict
 
     def set_is_match_same_parent_dir(self, is_enable: bool):
@@ -126,59 +136,7 @@ class ThreadCompareComic(ThreadPattern):
         """设置增强算法类型"""
         self.enhance_algorithm_type = enhance_algorithm_type
 
-    def get_hashs_neeced(self, comic_info: ComicInfoBase):
-        """获取一个漫画信息类需要匹配的hash值（按0个数排序）"""
-        hashs = []  # 提取的hash值
-
-        # 提取每本漫画指定数量的图片
-        images = comic_info.get_page_paths()[0:self.extract_pages_count]
-        for image in images:
-            # 提取hash值
-            if isinstance(comic_info.filetype, FileType.Folder):
-                hash_ = self.get_hash(image, self.hash_type, self.hash_length)
-            elif isinstance(comic_info.filetype, FileType.Archive):
-                path_db_key = os.path.normpath(os.path.join(comic_info.filepath, image))
-                hash_ = self.get_hash(path_db_key, self.hash_type, self.hash_length)
-            else:
-                hash_ = None
-
-            # 检查hash值，跳过纯色图片
-            if hash_:
-                zero_count_hash = hash_.count('0')
-                length_hash = len(hash_)
-                if zero_count_hash / length_hash >= 0.9 or zero_count_hash / length_hash <= 0.1:
-                    continue
-
-            if hash_:
-                hashs.append(hash_)
-
-        # 按0的个数排序
-        hashs.sort(key=lambda x: x.count('0'))
-
-        return hashs
-
-    def preprocess_comic_info(self):
-        """预处理漫画信息类"""
-        # 写入需要匹配的hash到漫画信息类中
-        comic_info_list_usefull = []
-        for comic_info in self.comic_info_list:
-            hashs = self.get_hashs_neeced(comic_info)
-            if hashs:
-                comic_info.set_image_hashs(hashs)
-                comic_info_list_usefull.append(comic_info)
-        self.comic_info_list = comic_info_list_usefull
-
-        cache_comic_info_list_usefull = []
-        for comic_info in self.cache_comic_info_list:
-            hashs = self.get_hashs_neeced(comic_info)
-            if hashs:
-                comic_info.set_image_hashs(hashs)
-                cache_comic_info_list_usefull.append(comic_info)
-        self.cache_comic_info_list = cache_comic_info_list_usefull
-
-        # 按0的个数排序漫画信息类
-        self.comic_info_list.sort(key=lambda x: x.image_hashs[0].count('0'))
-        self.cache_comic_info_list.sort(key=lambda x: x.image_hashs[0].count('0'))
+    # ---------- 线程入口 ----------
 
     def run(self):
         super().run()
@@ -199,56 +157,66 @@ class ThreadCompareComic(ThreadPattern):
         self.preprocess_comic_info()
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '预处理漫画信息类')
 
-        similar_groups: List[List[ComicInfoBase]] = []  # 匹配到的两两组合的相似漫画组列表
-        # 使用线程池进行并发处理，遍历迭代器，搜索相似项
+        similar_groups = self._compare_all_comics(total_comic)
+        self.similar_comic_info_groups = self._merge_similar_groups(similar_groups)
+        self._finish_compare()
+
+    def _compare_all_comics(self, total_comic: int):
+        """使用线程池对比所有漫画，返回两两匹配得到的相似漫画组列表"""
+        similar_groups = []
         completed_count = 0
-        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            # 提交所有任务
+
+        executor = ThreadPoolExecutor(max_workers=self.max_workers)
+        try:
+            # 提交任务，记录每个任务对应的漫画信息类
             futures = {executor.submit(self._compare, comic): comic for comic in self.comic_info_list}
 
-            # 处理完成的任务
             for future in as_completed(futures):
                 if self._is_stop:
-                    executor.shutdown(wait=False, cancel_futures=True)
                     break
 
                 comic = futures[future]
                 try:
                     similar_group = future.result()
-                    if similar_group:
-                        similar_groups.append(similar_group)
-                    completed_count += 1
-                    self.SignalRate.emit(f'{completed_count}/{total_comic}')
                 except Exception as e:
                     self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, f'对比{comic.filepath}失败：{str(e)}')
+                    continue
 
-        # 处理匹配结果，合并相似组
-        # 先统一转换为文件路径
-        similar_groups_filepath = []
-        for similar_group in similar_groups:
-            similar_groups_filepath.append([item.filepath for item in similar_group])
-        # 合并有交集的项目
-        similar_groups_filepath_merged = lzytools.common.merge_intersection_item(similar_groups_filepath)
-        # 转换文件路径为漫画信息类
-        similar_groups_merged = []
-        for similar_group_filepath in similar_groups_filepath_merged:
-            similar_group = []
-            for filepath in set(similar_group_filepath):
-                comic_info_convert = None
-                for comic_info in (self.comic_info_list + self.similar_comic_info_groups):
-                    if filepath == comic_info.filepath:
-                        comic_info_convert = comic_info
-                        break
-                similar_group.append(comic_info_convert)
-            similar_groups_merged.append(similar_group)
+                if similar_group:
+                    similar_groups.append(similar_group)
+                completed_count += 1
+                self.SignalRate.emit(f'{completed_count}/{total_comic}')
+        finally:
+            # 停止时取消尚未开始的任务；已开始的任务等待其完成
+            executor.shutdown(wait=True, cancel_futures=self._is_stop)
 
-        self.similar_comic_info_groups = similar_groups_merged
-        self._finish_compare()
+        return similar_groups
 
-    def get_hash(self, path, hash_type, hash_length):
-        hash_key = f'{hash_type.text}_{hash_length}'
-        _hash = self.cache_image_hash_dict.get(path, {}).get(hash_key, '')
-        return _hash
+    def _merge_similar_groups(self, similar_groups):
+        """把两两匹配的相似组合并成互不相交的相似组，并转换回漫画信息类"""
+        # 先统一转换为文件路径，再合并有交集的项目
+        groups_filepath = [[comic.filepath for comic in group] for group in similar_groups]
+        groups_filepath_merged = lzytools.common.merge_intersection_item(groups_filepath)
+
+        # 路径到漫画信息类的映射：先放入缓存列表，再用当前列表覆盖，保证自匹配时保留当前漫画信息类
+        comic_info_by_path = dict()
+        for comic_info in self.cache_comic_info_list:
+            comic_info_by_path[comic_info.filepath] = comic_info
+        for comic_info in self.comic_info_list:
+            comic_info_by_path[comic_info.filepath] = comic_info
+
+        groups_merged = []
+        for group_filepath in groups_filepath_merged:
+            group = []
+            # 去重并保持原有顺序
+            for filepath in dict.fromkeys(group_filepath):
+                comic_info = comic_info_by_path.get(filepath)
+                if comic_info is not None:
+                    group.append(comic_info)
+            if group:
+                groups_merged.append(group)
+
+        return groups_merged
 
     def _finish_compare(self):
         """完成对比后的处理"""
@@ -257,69 +225,141 @@ class ThreadCompareComic(ThreadPattern):
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, f'共匹配到{len(self.similar_comic_info_groups)}组相似组')
         self.finished()
 
+    # ---------- 预处理与 hash ----------
+
+    def preprocess_comic_info(self):
+        """提取漫画 hash 值，过滤无可用 hash 的漫画并排序"""
+        self.comic_info_list = self._filter_comics_with_hashs(self.comic_info_list)
+        self.cache_comic_info_list = self._filter_comics_with_hashs(self.cache_comic_info_list)
+
+        self.comic_info_list.sort(key=self._get_min_zero_count)
+        self.cache_comic_info_list.sort(key=self._get_min_zero_count)
+
+    def _filter_comics_with_hashs(self, comic_info_list):
+        """过滤掉没有可用 hash 的漫画，并把 hash 写入漫画信息类"""
+        result = []
+        for comic_info in comic_info_list:
+            hash_list = self.get_needed_hashs(comic_info)
+            if not hash_list:
+                continue
+            comic_info.set_image_hashs(hash_list)
+            result.append(comic_info)
+        return result
+
+    def get_needed_hashs(self, comic_info: ComicInfoBase):
+        """获取一本漫画需要匹配的 hash 值（按 0 的个数升序排列）"""
+        hash_list = []
+        images = comic_info.get_page_paths()[:self.extract_pages_count]
+        for image in images:
+            hash_ = self._get_image_hash(comic_info, image)
+            if not hash_:
+                continue
+
+            # 过滤纯色图片：hash 中 0 的占比过高或过低
+            zero_ratio = hash_.count('0') / len(hash_)
+            if zero_ratio >= MAX_ZERO_RATIO or zero_ratio <= MIN_ZERO_RATIO:
+                continue
+
+            hash_list.append(hash_)
+
+        hash_list.sort(key=lambda image_hash: image_hash.count('0'))
+        return hash_list
+
+    def _get_image_hash(self, comic_info: ComicInfoBase, image_path: str):
+        """根据漫画类型取图片 hash，压缩包内图片使用虚拟路径查询"""
+        if isinstance(comic_info.filetype, FileType.Folder):
+            return self.get_hash(image_path, self.hash_type, self.hash_length)
+
+        if isinstance(comic_info.filetype, FileType.Archive):
+            path_db_key = os.path.normpath(os.path.join(comic_info.filepath, image_path))
+            return self.get_hash(path_db_key, self.hash_type, self.hash_length)
+
+        return None
+
+    def get_hash(self, path, hash_type, hash_length):
+        hash_key = f'{hash_type.text}_{hash_length}'
+        _hash = self.cache_image_hash_dict.get(path, {}).get(hash_key, '')
+        return _hash
+
+    # ---------- 相似度对比 ----------
+
     def _compare(self, comic_info: ComicInfoBase):
-        """对比漫画相似度"""
-        # 检查漫画路径
+        """对比一本漫画与候选列表，返回包含自身的相似组；未匹配到时返回空列表"""
         comic_path = comic_info.filepath
-        if not comic_path and not os.path.exists(comic_path):
+        if not comic_path:
             return []
 
-        # 提取需要匹配的漫画信息列表
-        # 如果选择了匹配缓存，则对应的漫画信息列表为缓存数据库，缓存中本身存在本次需匹配的数据库）
+        # 匹配缓存时，候选列表为缓存数据库（其中已包含本次需要匹配的漫画）
         if self.is_match_cache:
             match_comic_info_list = self.cache_comic_info_list  # note 不要修改列表
         else:
             match_comic_info_list = self.comic_info_list  # note 不要修改列表
 
-        # 遍历对比列表，匹配相似组
+        min_zero_base, max_zero_base = self._get_zero_count_range(comic_info)
+        zero_count_margin = self.hamming_distance * ZERO_COUNT_MARGIN_RATIO
+        min_zero_limit = min_zero_base - zero_count_margin
+        max_zero_limit = max_zero_base + zero_count_margin
+
         similar_group = []
-        hashs_base = comic_info.image_hashs  # 漫画的hash值列表
-        min_zero_count_base = hashs_base[0].count('0')  # 漫画的hash值列表中0的个数最小的值
-        max_zero_count_base = hashs_base[-1].count('0')  # 漫画的hash值列表中0的个数最大的值
-        # 在计算两个hash值的汉明距离时，如果其0的计数差异大于阈值的1/2时，则两个hash值的汉明距离不可能低于阈值
-        threshold_zero_count = (min_zero_count_base - self.hamming_distance * 0.5,
-                                max_zero_count_base + self.hamming_distance * 0.5)
         for compare_comic_info in match_comic_info_list:
-            filepath_compare = compare_comic_info.filepath
-            # 相同路径校验
-            if filepath_compare == comic_path:
+            compare_path = compare_comic_info.filepath
+            if compare_path == comic_path:
                 continue
 
-            # 如果选择了仅匹配相近页数的漫画，则进行页数判断
-            if self.is_match_near_page_count:
-                page_count_base = comic_info.page_count
-                page_count_compare = compare_comic_info.page_count
-                threshold = int(min(page_count_base, page_count_compare) * 0.2)
-                if abs(page_count_base - page_count_compare) > threshold:
-                    continue
-
-            # 如果选择了仅匹配相同层级父目录选项，则进行父目录判断
-            if self.is_match_same_parent_dir:
-                parent_dirpath_base = lzytools.file.get_parent_dirpath(comic_path, self.parent_dir_level)
-                parent_dirpath_compare = lzytools.file.get_parent_dirpath(filepath_compare, self.parent_dir_level)
-                if parent_dirpath_base == parent_dirpath_compare:
-                    pass
-                elif lzytools.file.is_subpath(parent_dirpath_base, parent_dirpath_compare):
-                    pass
-                elif lzytools.file.is_subpath(parent_dirpath_compare, parent_dirpath_base):
-                    pass
-                else:
-                    continue
-
-            # hash校验
-            hashs_compare = compare_comic_info.image_hashs
-            min_zero_count_compare = hashs_compare[0].count('0')
-            max_zero_count_compare = hashs_compare[-1].count('0')
-            if min_zero_count_compare < threshold_zero_count[0] or max_zero_count_compare > threshold_zero_count[1]:
+            if self.is_match_near_page_count and not self._is_near_page_count(comic_info, compare_comic_info):
                 continue
-            # 计算hash组之间的最小汉明距离
-            for hash_1, hash_2 in itertools.product(hashs_base, hashs_compare):
-                hamming_distance = lzytools_image.calc_hash_hamming_distance(hash_1, hash_2)
-                if hamming_distance <= self.hamming_distance:
-                    similar_group.append(compare_comic_info)
-                    break
 
-        # 处理结果
+            if self.is_match_same_parent_dir and not self._is_related_parent_dir(comic_path, compare_path):
+                continue
+
+            # 两本漫画的 hash 中 0 的个数差异过大时，汉明距离不可能低于阈值
+            min_zero_compare, max_zero_compare = self._get_zero_count_range(compare_comic_info)
+            if min_zero_compare < min_zero_limit or max_zero_compare > max_zero_limit:
+                continue
+
+            if self._has_similar_hash(comic_info.image_hashs, compare_comic_info.image_hashs):
+                similar_group.append(compare_comic_info)
+
         if similar_group:
             similar_group.append(comic_info)
         return similar_group
+
+    @staticmethod
+    def _get_min_zero_count(comic_info: ComicInfoBase):
+        """获取漫画 hash 列表中 0 的个数的最小值，用于排序"""
+        return comic_info.image_hashs[0].count('0')
+
+    @staticmethod
+    def _get_zero_count_range(comic_info: ComicInfoBase):
+        """获取漫画 hash 列表中 0 的个数的最小值和最大值（hash 列表已按 0 的个数升序排列）"""
+        hash_list = comic_info.image_hashs
+        return hash_list[0].count('0'), hash_list[-1].count('0')
+
+    @staticmethod
+    def _is_near_page_count(comic_info: ComicInfoBase, compare_comic_info: ComicInfoBase):
+        """判断两本漫画的页数是否相近"""
+        page_count = comic_info.page_count
+        compare_page_count = compare_comic_info.page_count
+        allowed_diff = int(min(page_count, compare_page_count) * PAGE_COUNT_DIFF_RATIO)
+        return abs(page_count - compare_page_count) <= allowed_diff
+
+    def _is_related_parent_dir(self, comic_path: str, compare_path: str):
+        """判断两本漫画的指定层级父目录是否相同或互为父子目录"""
+        parent_dir = lzytools.file.get_parent_dirpath(comic_path, self.parent_dir_level)
+        compare_parent_dir = lzytools.file.get_parent_dirpath(compare_path, self.parent_dir_level)
+
+        if parent_dir == compare_parent_dir:
+            return True
+        if lzytools.file.is_subpath(parent_dir, compare_parent_dir):
+            return True
+        if lzytools.file.is_subpath(compare_parent_dir, parent_dir):
+            return True
+        return False
+
+    def _has_similar_hash(self, hash_list, compare_hash_list):
+        """判断两组 hash 中是否存在汉明距离不高于阈值的组合"""
+        for hash_1, hash_2 in itertools.product(hash_list, compare_hash_list):
+            hamming_distance = lzytools_image.calc_hash_hamming_distance(hash_1, hash_2)
+            if hamming_distance <= self.hamming_distance:
+                return True
+        return False

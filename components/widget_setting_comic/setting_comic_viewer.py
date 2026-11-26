@@ -15,17 +15,10 @@ class SettingComicViewer(QWidget):
         self.ui = Ui_Form()
         self.ui.setupUi(self)
 
-        # 设置数值类选项的上下限
         self.ui.spinBox_pages_lower_limit.setRange(1, 100)
 
-        # 加载初始设置
-        self._load_setting()
-
-        # 绑定信号
         self._bind_signal()
-
-        # 安装事件过滤器，禁用滚轮动作
-        self.ui.spinBox_pages_lower_limit.installEventFilter(self)
+        self._disable_mouse_wheel()
 
     def set_pages_lower_limit(self, count: int):
         """设置识别为漫画的页数下限"""
@@ -41,27 +34,33 @@ class SettingComicViewer(QWidget):
 
     def set_options_state(self, is_enable: bool):
         """设置选项启用/禁用"""
-        self.ui.spinBox_pages_lower_limit.setEnabled(is_enable)
-        self.ui.checkBox_analyze_archive.setEnabled(is_enable)
-        self.ui.checkBox_allow_other_filetypes.setEnabled(is_enable)
-
-    def _load_setting(self):
-        """加载初始设置"""
-        pass
+        option_widgets = (
+            self.ui.spinBox_pages_lower_limit,
+            self.ui.checkBox_analyze_archive,
+            self.ui.checkBox_allow_other_filetypes,
+        )
+        for widget in option_widgets:
+            widget.setEnabled(is_enable)
 
     def _bind_signal(self):
-        """绑定信号"""
+        """绑定控件信号"""
         self.ui.spinBox_pages_lower_limit.valueChanged.connect(self.ChangePagesLowerLimit.emit)
-        self.ui.checkBox_analyze_archive.stateChanged.connect(self.ChangeIsAnalyzeArchive.emit)
-        self.ui.checkBox_allow_other_filetypes.stateChanged.connect(self.ChangeIsAllowOtherFiletypes.emit)
+        self.ui.checkBox_analyze_archive.toggled.connect(self.ChangeIsAnalyzeArchive.emit)
+        self.ui.checkBox_allow_other_filetypes.toggled.connect(self.ChangeIsAllowOtherFiletypes.emit)
+
+    def _disable_mouse_wheel(self):
+        """禁止通过滚轮修改选项"""
+        option_widgets = (
+            self.ui.spinBox_pages_lower_limit,
+        )
+        for widget in option_widgets:
+            widget.installEventFilter(self)
 
     def eventFilter(self, obj, event):
-        # 拦截控件的滚轮动作
-        if isinstance(obj, QComboBox) and event.type() == QEvent.Wheel:
-            return True
-        elif isinstance(obj, QSpinBox) and event.type() == QEvent.Wheel:
-            return True
-        # 其他事件正常传递
+        """拦截下拉框和数值框的滚轮事件"""
+        if event.type() == QEvent.Wheel:
+            if isinstance(obj, (QComboBox, QSpinBox)):
+                return True
         return super().eventFilter(obj, event)
 
 

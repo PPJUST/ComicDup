@@ -3,10 +3,14 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QWidget, QApplication, QListWidgetItem
 
 from components.dialog_choose_number import DialogChooseNumber
-from components.widget_assembler_similar_result_preview.widget_similar_result_preview.res.icon_base64 import ICON_JUMP, \
-    ICON_HORIZONTAL, ICON_VERTICAL
-from components.widget_assembler_similar_result_preview.widget_similar_result_preview.res.ui_similar_result_preview import \
+from components.widget_assembler_similar_result_preview.widget_similar_result_preview.res.icon_base64 import (
+    ICON_JUMP,
+    ICON_HORIZONTAL,
+    ICON_VERTICAL
+)
+from components.widget_assembler_similar_result_preview.widget_similar_result_preview.res.ui_similar_result_preview import (
     Ui_Form
+)
 
 
 class SimilarResultPreviewViewer(QWidget):
@@ -23,10 +27,8 @@ class SimilarResultPreviewViewer(QWidget):
         self.ui = Ui_Form()
         self.ui.setupUi(self)
 
-        # 设置图标
         self._set_icon()
 
-        # 绑定信号
         self.ui.pushButton_previous_page.clicked.connect(self.PreviousPage.emit)
         self.ui.pushButton_next_page.clicked.connect(self.NextPage.emit)
         self.ui.comboBox_show_group_count.currentTextChanged.connect(self.ChangeShowGroupCount.emit)
@@ -36,12 +38,11 @@ class SimilarResultPreviewViewer(QWidget):
 
     def add_similar_group(self, similar_group_widget: QWidget):
         """添加相似匹配结果组"""
-        # 创建列表项
         list_item = QListWidgetItem()
-        # 将widget设置到列表项
         self.ui.listWidget_group.addItem(list_item)
         self.ui.listWidget_group.setItemWidget(list_item, similar_group_widget)
-        # 设置列表项的高度，以适应自定义widget
+
+        # 设置列表项的高度，以适应自定义 widget
         size_hint = similar_group_widget.sizeHint()
         size_hint.setHeight(size_hint.height() + 45)
         list_item.setSizeHint(size_hint)
@@ -61,7 +62,7 @@ class SimilarResultPreviewViewer(QWidget):
         """清空内容"""
         self.ui.listWidget_group.clear()
 
-    def get_show_group_count(self) -> int:
+    def get_show_group_count(self) -> str:
         """获取每页显示的组数"""
         return self.ui.comboBox_show_group_count.currentText()
 
@@ -88,28 +89,21 @@ class SimilarResultPreviewViewer(QWidget):
         self.ui.label_size_count.setText(str(filesize_count))
 
     def _auto_set_previous_next_button_enabled(self):
-        """自动设置上一页下一页按钮是否可用"""
+        """根据当前页与总页数设置翻页按钮是否可用"""
         current_page = int(self.ui.label_current_page.text())
         total_page = int(self.ui.label_total_page.text())
-        if total_page == 1:
-            self.ui.pushButton_previous_page.setEnabled(False)
-            self.ui.pushButton_next_page.setEnabled(False)
-        else:
-            if current_page == 1:
-                self.ui.pushButton_previous_page.setEnabled(False)
-                self.ui.pushButton_next_page.setEnabled(True)
-            elif current_page == total_page:
-                self.ui.pushButton_previous_page.setEnabled(True)
-                self.ui.pushButton_next_page.setEnabled(False)
-            else:
-                self.ui.pushButton_previous_page.setEnabled(True)
-                self.ui.pushButton_next_page.setEnabled(True)
+        self.ui.pushButton_previous_page.setEnabled(current_page > 1)
+        self.ui.pushButton_next_page.setEnabled(current_page < total_page)
 
     def _set_icon(self):
-        """设置图标"""
-        self.ui.toolButton_jump_page.setIcon(lzytools_Qt.convert_base64_image_to_pixmap(ICON_JUMP))
-        self.ui.toolButton_view_mode_h.setIcon(lzytools_Qt.convert_base64_image_to_pixmap(ICON_HORIZONTAL))
-        self.ui.toolButton_view_mode_v.setIcon(lzytools_Qt.convert_base64_image_to_pixmap(ICON_VERTICAL))
+        """设置按钮图标"""
+        icon_buttons = [
+            (self.ui.toolButton_jump_page, ICON_JUMP),
+            (self.ui.toolButton_view_mode_h, ICON_HORIZONTAL),
+            (self.ui.toolButton_view_mode_v, ICON_VERTICAL),
+        ]
+        for button, icon_base64 in icon_buttons:
+            button.setIcon(lzytools_Qt.convert_base64_image_to_pixmap(icon_base64))
 
 
 if __name__ == "__main__":

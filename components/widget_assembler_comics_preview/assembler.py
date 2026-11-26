@@ -1,16 +1,18 @@
-from PySide6.QtCore import Signal, QTimer
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import QDialog, QVBoxLayout
 
 from common.class_comic import ComicInfoBase
-from common.function_config import SettingPreviewDialogSize, CONFIG_FILE
+from common.function_config import CONFIG_FILE, SettingPreviewDialogSize
 from components.widget_assembler_comics_preview import widget_similar_group_preview
 
 _DEFAULT_WIDTH = 800
 _DEFAULT_HEIGHT = 600
+_SAVE_SIZE_DELAY_MS = 1000
 
 
 class AssemblerDialogComicsPreview(QDialog):
-    """预览相似组内漫画的dialog组装器"""
+    """漫画预览 Dialog 组装器"""
+
     ComicDeleted = Signal(object, name='删除漫画对应的漫画信息类')
 
     def __init__(self):
@@ -18,32 +20,24 @@ class AssemblerDialogComicsPreview(QDialog):
         self.setWindowTitle('漫画预览器')
         self.setModal(True)
 
-        # 添加控件实例到dialog中
         self.presenter = widget_similar_group_preview.get_presenter()
+        self.viewer = self.presenter.get_viewer()
+
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.addWidget(self.presenter.get_viewer())
+        main_layout.addWidget(self.viewer)
 
-        # 初始化ui
         self._init_viewer()
-
-        # 定时器，用于延迟保存窗口尺寸
-        self.timer = QTimer()
-        self.timer.setSingleShot(True)
-        self.timer.setInterval(1000)
-        self.timer.timeout.connect(self._save_size)
-
-        # 绑定信号
-        self.presenter.Quit.connect(self.close)
-        self.presenter.ComicDeleted.connect(self.ComicDeleted.emit)
+        self._init_timer()
+        self._bind_signal()
 
     def get_presenter(self):
-        """获取presenter"""
+        """获取 presenter"""
         return self.presenter
 
     def get_viewer(self):
-        """获取viewer"""
-        return self.presenter.get_viewer()
+        """获取 viewer"""
+        return self.viewer
 
     def add_comic(self, comic_info: ComicInfoBase):
         """添加漫画"""
@@ -57,26 +51,37 @@ class AssemblerDialogComicsPreview(QDialog):
         """清空结果"""
         self.presenter.clear()
 
+    def resizeEvent(self, event):
+        """窗口尺寸变化时同步图片尺寸并延迟保存窗口大小"""
+        super().resizeEvent(event)
+        self.presenter.resize_image_size(self.width(), self.height())
+        self.timer.start()
+
     def _init_viewer(self):
-        """初始化ui"""
+        """按配置初始化窗口尺寸"""
         config = SettingPreviewDialogSize(CONFIG_FILE)
         width, height = config.read()
-        self.presenter.get_viewer().resize(width, height)
+        self.viewer.resize(width, height)
         self.resize(width, height)
 
-    def _save_size(self):
-        """保存窗口大小"""
-        width = self.presenter.get_viewer().width()
-        height = self.presenter.get_viewer().height()
-        if width == _DEFAULT_WIDTH and height == _DEFAULT_HEIGHT:  # 窗口尺寸为默认尺寸时，不保存到设置中
-            return
-        size = (width, height)
-        config = SettingPreviewDialogSize(CONFIG_FILE)
-        config.set(size)
+    def _init_timer(self):
+        """初始化延迟保存窗口尺寸的定时器"""
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(_SAVE_SIZE_DELAY_MS)
+        self.timer.timeout.connect(self._save_size)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        # 改变内部图片label大小
-        self.presenter.resize_image_size(self.width(), self.height())
-        # 延迟保存窗口大小
-        self.timer.start()
+    def _bind_signal(self):
+        """绑定子模块的信号"""
+        self.presenter.Quit.connect(self.close)
+        self.presenter.ComicDeleted.connect(self.ComicDeleted.emit)
+
+    def _save_size(self):
+        """保存窗口尺寸，默认尺寸不写入配置"""
+        width = self.viewer.width()
+        height = self.viewer.height()
+        if width == _DEFAULT_WIDTH and height == _DEFAULT_HEIGHT:
+            return
+
+        config = SettingPreviewDialogSize(CONFIG_FILE)
+        config.set((width, height))

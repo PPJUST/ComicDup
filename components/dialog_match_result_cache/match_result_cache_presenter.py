@@ -1,6 +1,6 @@
 from PySide6.QtCore import QObject, Signal
 
-from components.dialog_match_result_cache.match_result_cache_model import MatchResultCacheModel
+from components.dialog_match_result_cache.match_result_cache_model import MAX_COUNT, MatchResultCacheModel
 from components.dialog_match_result_cache.match_result_cache_viewer import MatchResultCacheViewer
 
 
@@ -41,11 +41,9 @@ class MatchResultCachePresenter(QObject):
     def show_info(self):
         """显示缓存信息"""
         result_infos = self.model.get_cache_file_infos()
-        # 补全列表元素至指定个数（暂定5，历史记录显示的数量）
-        result_infos = result_infos + [None] * (5 - len(result_infos))
-
-        for index, info in enumerate(result_infos, start=1):
-            self.viewer.set_line(index, info)
+        for index in range(MAX_COUNT):
+            info = result_infos[index] if index < len(result_infos) else None
+            self.viewer.set_line(index + 1, info)
 
     def get_viewer(self):
         """获取视图组件"""

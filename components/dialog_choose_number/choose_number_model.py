@@ -1,4 +1,2 @@
 class ChooseNumberModel:
-
-    def __init__(self, ):
-        super().__init__()
+    """选择数字对话框的模型组件"""

@@ -48,7 +48,19 @@ class WindowPresenter(QObject):
         self.is_stop = False  # 是否停止
         self._comic_paths_search = []  # 检索漫画列表
 
-        # 实例化控件
+        self._init_widgets()
+        self._init_threads()
+        self._set_thread_setting()
+        self._set_thread_db()
+        self._init_viewer()
+        self._update_cache_info()
+        self._bind_signal()
+        self._bind_thread_signal()
+        self._bind_model_signal()
+        self._init_stderr_stream()
+
+    def _init_widgets(self):
+        """实例化控件"""
         self.widget_exec = widget_exec.get_presenter()
         self.widget_setting_algorithm = widget_setting_algorithm.get_presenter()
         self.widget_setting_match = widget_setting_match.get_presenter()
@@ -62,7 +74,8 @@ class WindowPresenter(QObject):
         self.dialog_match_result_cache = self.presenter_match_result_cache.get_viewer()
         self.widget_cache_manager = widget_cache_manager.get_presenter()
 
-        # 实例化子线程
+    def _init_threads(self):
+        """实例化子线程"""
         self.thread_search_comic = ThreadSearchComic()
         self.thread_analyse_comic_info = ThreadAnalyseComicInfo()
         self.thread_analyse_image_info = ThreadAnalyseImageInfo()
@@ -71,37 +84,28 @@ class WindowPresenter(QObject):
         self.thread_save_image = ThreadSaveImage()
         self.thread_refresh_comic_db = ThreadRefreshComicDB()
 
-        # 将设置项传递给子线程
-        self._set_thread_setting()
+    def _set_thread_db(self):
+        """将数据库传递给子线程"""
         self.thread_save_comic.set_db_comic_info(self.model.get_comic_db())
         self.thread_save_comic.set_db_image_info(self.model.get_image_db())
         self.thread_save_image.set_db_image_info(self.model.get_image_db())
 
-        # 初始化viewer
-        self._init_viewer()
-
-        # 更新缓存统计信息
-        self._update_cache_info()
-
-        # 绑定控件信号
-        self._bind_signal()
-        # 绑定子线程信号
-        self._bind_thread_signal()
-        # 绑定model信号
+    def _bind_model_signal(self):
+        """绑定模型信号"""
         self.model.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
 
-        # 分情况替换系统输出
-        if getattr(sys, 'frozen', False) or getattr(sys, '_nuitka',
-                                                    False) or '__compiled__' in globals():  # frozen处理PyInstaller打包，_nuitka处理Nuitka打包
-            # 打包方式运行程序
-            self.stderr_stream = ObjectEmittingStream()
-            # 将信号连接到界面的更新方法
-            self.stderr_stream.TextWritten.connect(self._show_stderr_text)
-            # 替换系统输出
-            sys.stderr = self.stderr_stream
-        else:
-            # 源码方式运行程序
-            pass
+    def _init_stderr_stream(self):
+        """打包运行时将标准错误输出显示到界面"""
+        # frozen处理PyInstaller打包，_nuitka处理Nuitka打包
+        is_packaged = getattr(sys, 'frozen', False)
+        is_packaged = is_packaged or getattr(sys, '_nuitka', False)
+        is_packaged = is_packaged or '__compiled__' in globals()
+        if not is_packaged:
+            return
+
+        self.stderr_stream = ObjectEmittingStream()
+        self.stderr_stream.TextWritten.connect(self._show_stderr_text)
+        sys.stderr = self.stderr_stream
 
     def open_dialog_match_result_cache(self):
         """打开历史记录dialog"""
@@ -111,20 +115,23 @@ class WindowPresenter(QObject):
         """加载匹配结果"""
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '正在加载历史匹配结果')
         # 由于历史记录中可能存在已经被删除的项目，所以需要进行一次存在校验
-        match_result_filter = []
-        for group in match_result:
-            group_filter = []
-            for comic_info in group:
-                comic_path = comic_info.filepath
-                if os.path.exists(comic_path):
-                    group_filter.append(comic_info)
-            match_result_filter.append(group_filter)
+        match_result_filter = self._filter_existing_comic_info_groups(match_result)
         self.load_cache_similar_result(match_result_filter)
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '完成加载历史匹配结果')
 
+    def _filter_existing_comic_info_groups(self, comic_info_groups: List[List[ComicInfoBase]]):
+        """过滤掉已经不存在的漫画信息"""
+        result = []
+        for group in comic_info_groups:
+            group_filter = []
+            for comic_info in group:
+                if os.path.exists(comic_info.filepath):
+                    group_filter.append(comic_info)
+            result.append(group_filter)
+        return result
+
     def open_about(self):
         """打开程序说明"""
-        pass  # todo
         QMessageBox.information(self.viewer, "提示", "编写中...")
 
     def start(self):
@@ -168,158 +175,161 @@ class WindowPresenter(QObject):
 
     """子线程方法"""
 
+    def _can_start_thread(self, name: str) -> bool:
+        """检查是否可以启动子线程"""
+        print('启动子线程-' + name)
+        if self.is_stop:
+            self.stop()
+            return False
+        return True
+
+    def _can_handle_thread_finished(self, name: str) -> bool:
+        """检查是否需要处理子线程结果"""
+        print('子线程-' + name + '执行完毕')
+        if self.is_stop:
+            self.stop()
+            return False
+        return True
+
     def start_search_comic(self):
         """启动子线程-搜索漫画"""
-        print('启动子线程-搜索漫画')
-        if not self.is_stop:
-            self.thread_search_comic.start()
-        else:
-            self.stop()
+        if not self._can_start_thread('搜索漫画'):
+            return
+        self.thread_search_comic.start()
 
     def thread_search_comic_finished(self):
         """子线程-搜索漫画执行完毕"""
-        print('子线程-搜索漫画执行完毕')
-        if not self.is_stop:
-            # 提取漫画路径列表
-            comics_path = self.thread_search_comic.get_comics_path()
-            print('提取到的漫画数量', len(comics_path))
-            if not comics_path:
-                self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '未找到任何漫画')
-                self.stop()
-                return
-            self._comic_paths_search = comics_path  # 赋值给变量，用于后续使用
-            # 传递给 子线程-分析漫画信息
-            self.start_thread_analyse_comic_info(comics_path)
-        else:
+        if not self._can_handle_thread_finished('搜索漫画'):
+            return
+
+        # 提取漫画路径列表
+        comics_path = self.thread_search_comic.get_comics_path()
+        print('提取到的漫画数量', len(comics_path))
+        if not comics_path:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '未找到任何漫画')
             self.stop()
+            return
+        self._comic_paths_search = comics_path  # 赋值给变量，用于后续使用
+        # 传递给 子线程-分析漫画信息
+        self.start_thread_analyse_comic_info(comics_path)
 
     def start_thread_analyse_comic_info(self, comics_path: list):
         """启动子线程-分析漫画信息"""
-        print('启动子线程-分析漫画信息')
-        if not self.is_stop:
-            self.thread_analyse_comic_info.set_comics(comics_path)
-            self.thread_analyse_comic_info.start()
-        else:
-            self.stop()
+        if not self._can_start_thread('分析漫画信息'):
+            return
+        self.thread_analyse_comic_info.set_comics(comics_path)
+        self.thread_analyse_comic_info.start()
 
     def thread_analyse_comic_info_finished(self):
         """子线程-分析漫画信息执行完毕"""
-        print('子线程-分析漫画信息执行完毕')
-        if not self.is_stop:
-            # 提取漫画信息类字典
-            comic_info_dict = self.thread_analyse_comic_info.get_comic_info_dict()
-            comic_info_list = list(comic_info_dict.values())
-            print('分析完成的漫画数量', len(comic_info_list))
-            if not comic_info_list:
-                self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '未找到任何漫画')
-                self.stop()
-                return
-            # 保存到本地数据库中
-            self.start_save_comic_info(comic_info_list)
-        else:
+        if not self._can_handle_thread_finished('分析漫画信息'):
+            return
+
+        # 提取漫画信息类字典
+        comic_info_dict = self.thread_analyse_comic_info.get_comic_info_dict()
+        comic_info_list = list(comic_info_dict.values())
+        print('分析完成的漫画数量', len(comic_info_list))
+        if not comic_info_list:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '未找到任何漫画')
             self.stop()
+            return
+        # 保存到本地数据库中
+        self.start_save_comic_info(comic_info_list)
 
     def start_save_comic_info(self, comic_info_list: List[ComicInfoBase]):
         """启动子线程-保存漫画信息到数据库"""
-        print('启动子线程-保存漫画信息到数据库')
-        if not self.is_stop:
-            self.thread_save_comic.set_comic_info_list(comic_info_list)
-            self.thread_save_comic.start()
-        else:
-            self.stop()
+        if not self._can_start_thread('保存漫画信息到数据库'):
+            return
+        self.thread_save_comic.set_comic_info_list(comic_info_list)
+        self.thread_save_comic.start()
 
     def thread_save_comic_info_finished(self):
         """子线程-保存漫画信息到数据库执行完毕"""
-        print('子线程-保存漫画信息到数据库执行完毕')
-        if not self.is_stop:
-            comic_info_list = self.thread_save_comic.get_comic_info_list()
-            self.start_analyse_image_info(comic_info_list)
-        else:
-            self.stop()
+        if not self._can_handle_thread_finished('保存漫画信息到数据库'):
+            return
+        comic_info_list = self.thread_save_comic.get_comic_info_list()
+        self.start_analyse_image_info(comic_info_list)
 
-    def start_analyse_image_info(self, comic_info_list: list):
+    def start_analyse_image_info(self, comic_info_list: List[ComicInfoBase]):
         """启动子线程-分析图片信息"""
+        # 保持与原有日志顺序一致
         print('启动子线程-分析图片信息')
         print('需分析图片的漫画数量', len(comic_info_list))
-        if not self.is_stop:
-            self.thread_analyse_image_info.set_comic_info_list(comic_info_list)
-            db_image_fingerprint_hashs_dict = self.model.get_fingerprint_hashs_all_type()  # 哈希值字典，键为图片指纹（虚拟图片路径+文件大小bytes），值为3种图片hash*3种长度的字典
-            self.thread_analyse_image_info.set_db_image_hashs_dict(db_image_fingerprint_hashs_dict)
-            self.thread_analyse_image_info.start()
-        else:
+        if self.is_stop:
             self.stop()
+            return
+        self.thread_analyse_image_info.set_comic_info_list(comic_info_list)
+        # 哈希值字典，键为图片指纹（虚拟图片路径+文件大小bytes），值为3种图片hash*3种长度的字典
+        db_image_fingerprint_hashs_dict = self.model.get_fingerprint_hashs_all_type()
+        self.thread_analyse_image_info.set_db_image_hashs_dict(db_image_fingerprint_hashs_dict)
+        self.thread_analyse_image_info.start()
 
     def thread_analyse_image_info_finished(self):
         """子线程-分析图片信息执行完毕"""
-        print('子线程-分析图片信息执行完毕')
-        if not self.is_stop:
-            # 提取图片信息字典
-            image_info_dict = self.thread_analyse_image_info.get_image_info_dict()
-            print('分析完成的图片数量', len(image_info_dict))
-            if not image_info_dict:
-                self.stop()
-                self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '未找到任何图片')
-                return
-            # 保存到本地数据库中
-            self.start_save_image_info(image_info_dict.values())
-        else:
+        if not self._can_handle_thread_finished('分析图片信息'):
+            return
+
+        # 提取图片信息字典
+        image_info_dict = self.thread_analyse_image_info.get_image_info_dict()
+        print('分析完成的图片数量', len(image_info_dict))
+        if not image_info_dict:
             self.stop()
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '未找到任何图片')
+            return
+        # 保存到本地数据库中
+        self.start_save_image_info(image_info_dict.values())
 
     def start_save_image_info(self, image_info_list: List[ImageInfoBase]):
         """启动子线程-保存图片信息到数据库"""
-        print('启动子线程-保存图片信息到数据库')
-        if not self.is_stop:
-            self.thread_save_image.set_image_info_list(image_info_list)
-            self.thread_save_image.start()
-        else:
-            self.stop()
+        if not self._can_start_thread('保存图片信息到数据库'):
+            return
+        self.thread_save_image.set_image_info_list(image_info_list)
+        self.thread_save_image.start()
 
     def thread_save_image_info_finished(self):
         """子线程-保存图片信息到数据库执行完毕"""
-        print('子线程-保存图片信息到数据库执行完毕')
-        if not self.is_stop:
-            # 提取漫画信息类列表
-            comic_info_dict = self.thread_analyse_comic_info.get_comic_info_dict()
-            comic_info_list = list(comic_info_dict.values())
-            # 将提取的漫画信息类列表传递给子线程
-            self.start_thread_compare_comic(comic_info_list)
-        else:
-            self.stop()
+        if not self._can_handle_thread_finished('保存图片信息到数据库'):
+            return
 
-    def start_thread_compare_comic(self, comic_info_list: list[ComicInfoBase]):
+        # 提取漫画信息类列表
+        comic_info_dict = self.thread_analyse_comic_info.get_comic_info_dict()
+        comic_info_list = list(comic_info_dict.values())
+        # 将提取的漫画信息类列表传递给子线程
+        self.start_thread_compare_comic(comic_info_list)
+
+    def start_thread_compare_comic(self, comic_info_list: List[ComicInfoBase]):
         """启动子线程-对比漫画信息"""
-        print('启动子线程-对比漫画信息')
-        if not self.is_stop:
-            # 传递参数
-            is_match_cache = self.widget_setting_match.get_is_match_cache()  # 是否匹配缓存
-            if is_match_cache:
-                cache_comic_info_list = self.model.get_comic_infos()  # 缓存中的漫画信息类列表
-                self.thread_compare_comic.set_cache_comic_info_list(cache_comic_info_list)
-            image_hash_dict = self.model.get_hashs_all_type()  # 哈希值字典，键为虚拟图片路径，值为3种图片hash*3种长度的字典
-            self.thread_compare_comic.set_image_hash_dict(image_hash_dict)
+        if not self._can_start_thread('对比漫画信息'):
+            return
 
-            self.thread_compare_comic.set_comic_info_list(comic_info_list)
-            self.thread_compare_comic.start()
-        else:
-            self.stop()
+        # 传递参数
+        is_match_cache = self.widget_setting_match.get_is_match_cache()  # 是否匹配缓存
+        if is_match_cache:
+            cache_comic_info_list = self.model.get_comic_infos()  # 缓存中的漫画信息类列表
+            self.thread_compare_comic.set_cache_comic_info_list(cache_comic_info_list)
+        # 哈希值字典，键为虚拟图片路径，值为3种图片hash*3种长度的字典
+        image_hash_dict = self.model.get_hashs_all_type()
+        self.thread_compare_comic.set_image_hash_dict(image_hash_dict)
+
+        self.thread_compare_comic.set_comic_info_list(comic_info_list)
+        self.thread_compare_comic.start()
 
     def thread_compare_comic_finished(self):
         """子线程-对比漫画信息执行完毕"""
-        print('子线程-对比漫画信息执行完毕')
-        if not self.is_stop:
-            similar_groups = self.thread_compare_comic.get_similar_groups()
-            # 生成组中漫画的预览图并保存到数据库中
-            self.model.save_comic_preview(similar_groups)
-            # 保存相似匹配结果到本地缓存
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '正在保存相似匹配结果到本地缓存')
-            self.presenter_match_result_cache.save_match_result(similar_groups)
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成保存相似匹配结果到本地缓存')
-            # 更新缓存统计信息
-            self._update_cache_info()
-            # 显示匹配结果
-            self.show_similar_result(similar_groups)
-        else:
-            self.stop()
+        if not self._can_handle_thread_finished('对比漫画信息'):
+            return
+
+        similar_groups = self.thread_compare_comic.get_similar_groups()
+        # 生成组中漫画的预览图并保存到数据库中
+        self.model.save_comic_preview(similar_groups)
+        # 保存相似匹配结果到本地缓存
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '正在保存相似匹配结果到本地缓存')
+        self.presenter_match_result_cache.save_match_result(similar_groups)
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成保存相似匹配结果到本地缓存')
+        # 更新缓存统计信息
+        self._update_cache_info()
+        # 显示匹配结果
+        self.show_similar_result(similar_groups)
 
     def show_similar_result(self, comic_info_groups: List[List[ComicInfoBase]]):
         """显示相似匹配结果"""
@@ -434,7 +444,15 @@ class WindowPresenter(QObject):
 
     def _set_thread_setting(self):
         """将设置选项传参给子线程"""
-        # 子线程-搜索漫画
+        self._set_search_comic_setting()
+        self._set_analyse_comic_info_setting()
+        self._set_save_comic_setting()
+        self._set_analyse_image_info_setting()
+        self._set_save_image_setting()
+        self._set_compare_comic_setting()
+
+    def _set_search_comic_setting(self):
+        """设置子线程-搜索漫画"""
         self.thread_search_comic.initialize()
         thread_count = self.widget_setting_match.get_thread_count()  # 线程数
         self.thread_search_comic.set_max_workers(thread_count)
@@ -447,16 +465,22 @@ class WindowPresenter(QObject):
         is_allow_other_filetypes = self.widget_setting_comic.get_is_allow_other_filetypes()  # 是否允许其他文件类型
         self.thread_search_comic.set_is_allow_other_filetypes(is_allow_other_filetypes)
 
-        # 子线程-分析漫画信息
+    def _set_analyse_comic_info_setting(self):
+        """设置子线程-分析漫画信息"""
         self.thread_analyse_comic_info.initialize()
+        thread_count = self.widget_setting_match.get_thread_count()  # 线程数
         self.thread_analyse_comic_info.set_max_workers(thread_count)
 
-        # 子线程-保存漫画信息到数据库
+    def _set_save_comic_setting(self):
+        """设置子线程-保存漫画信息到数据库"""
         self.thread_save_comic.initialize()
+        thread_count = self.widget_setting_match.get_thread_count()  # 线程数
         self.thread_save_comic.set_max_workers(thread_count)
 
-        # 子线程-分析图片信息
+    def _set_analyse_image_info_setting(self):
+        """设置子线程-分析图片信息"""
         self.thread_analyse_image_info.initialize()
+        thread_count = self.widget_setting_match.get_thread_count()  # 线程数
         self.thread_analyse_image_info.set_max_workers(thread_count)
         extract_pages = self.widget_setting_match.get_extract_pages()  # 每本漫画提取的页数
         self.thread_analyse_image_info.set_extract_pages(extract_pages)
@@ -465,26 +489,37 @@ class WindowPresenter(QObject):
         hash_length = self.widget_setting_algorithm.get_hash_length()  # hash长度
         self.thread_analyse_image_info.set_hash_length(hash_length)
 
-        # 线程-保存图片信息到数据库
+    def _set_save_image_setting(self):
+        """设置子线程-保存图片信息到数据库"""
         self.thread_save_image.initialize()
+        thread_count = self.widget_setting_match.get_thread_count()  # 线程数
         self.thread_save_image.set_max_workers(thread_count)
 
-        # 子线程-对比漫画信息
+    def _set_compare_comic_setting(self):
+        """设置子线程-对比漫画信息"""
         self.thread_compare_comic.initialize()
+        thread_count = self.widget_setting_match.get_thread_count()  # 线程数
         self.thread_compare_comic.set_max_workers(thread_count)
+
         is_match_cache = self.widget_setting_match.get_is_match_cache()  # 是否匹配缓存
         self.thread_compare_comic.set_is_match_cache(is_match_cache)
         is_match_near_page_count = self.widget_setting_match.get_is_match_near_page_count()  # 是否仅匹配相近页数的漫画
         self.thread_compare_comic.set_is_match_near_page_count(is_match_near_page_count)
+
+        extract_pages = self.widget_setting_match.get_extract_pages()  # 每本漫画提取的页数
         self.thread_compare_comic.set_extract_pages(extract_pages)
+        hash_algorithm = self.widget_setting_algorithm.get_base_algorithm()  # hash算法
         self.thread_compare_comic.set_hash_type(hash_algorithm)
+        hash_length = self.widget_setting_algorithm.get_hash_length()  # hash长度
         self.thread_compare_comic.set_hash_length(hash_length)
         hamming_distance = self.widget_setting_algorithm.get_hamming_distance()  # 汉明距离阈值
         self.thread_compare_comic.set_hamming_distance(hamming_distance)
+
         is_match_same_parent_dir = self.widget_setting_match.get_is_match_same_parent_folder()  # 是否仅匹配相同父目录
         self.thread_compare_comic.set_is_match_same_parent_dir(is_match_same_parent_dir)
         parent_dir_level = self.widget_setting_match.get_match_parent_folder_level()  # 父目录层级
         self.thread_compare_comic.set_parent_dir_level(parent_dir_level)
+
         is_enhance_algorithm = self.widget_setting_algorithm.get_is_enhance_algorithm()  # 是否使用增强算法
         self.thread_compare_comic.set_is_enhance_algorithm(is_enhance_algorithm)
         enhance_algorithm = self.widget_setting_algorithm.get_enhance_algorithm()  # 增强hash算法类型
@@ -536,16 +571,25 @@ class WindowPresenter(QObject):
     def _bind_signal(self):
         """绑定信号"""
         self.viewer.Resized.connect(self._save_size)
+        self._bind_exec_signal()
+        self.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self.presenter_match_result_cache.Restore.connect(self.load_last_result)
+        self._bind_similar_result_filter_signal()
+        self._bind_cache_manager_signal()
 
+        self.assembler_similar_result_preview.UpdateComicInfo.connect(
+            self.thread_save_comic.save_comic_info_without_infotips)
+        self.widget_search_list.JumpToRunningInfoPage.connect(self.viewer.turn_page_running_info)
+
+    def _bind_exec_signal(self):
+        """绑定功能区信号"""
         self.widget_exec.Start.connect(self.start)
         self.widget_exec.Stop.connect(self.stop)
         self.widget_exec.LoadLastResult.connect(self.open_dialog_match_result_cache)
         self.widget_exec.OpenAbout.connect(self.open_about)
 
-        self.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
-
-        self.presenter_match_result_cache.Restore.connect(self.load_last_result)
-
+    def _bind_similar_result_filter_signal(self):
+        """绑定相似结果筛选器信号"""
         self.widget_similar_result_filter.ReconfirmDelete.connect(
             self.assembler_similar_result_preview.set_is_reconfirm_before_delete)
         self.widget_similar_result_filter.RefreshResult.connect(self.assembler_similar_result_preview.reload)
@@ -563,70 +607,39 @@ class WindowPresenter(QObject):
         self.widget_similar_result_filter.ChangeSortDirectionBetweenGroup.connect(
             self.order_similar_result_between_group)
 
+    def _bind_cache_manager_signal(self):
+        """绑定缓存管理器信号"""
         self.widget_cache_manager.CacheRefresh.connect(self.refresh_cache)
         self.widget_cache_manager.CacheDeleteUseless.connect(self.delete_useless_cache)
         self.widget_cache_manager.CacheMatch.connect(self.match_cache_data_self)
         self.widget_cache_manager.CacheClear.connect(self.clear_cache)
 
-        self.assembler_similar_result_preview.UpdateComicInfo.connect(
-            self.thread_save_comic.save_comic_info_without_infotips)
-
-        self.widget_search_list.JumpToRunningInfoPage.connect(self.viewer.turn_page_running_info)
+    def _bind_thread_progress_signal(self, thread):
+        """绑定子线程的进度和运行信息信号"""
+        thread.SignalIndex.connect(self.update_runtime_info_index)
+        thread.SignalInfo.connect(self.update_runtime_info_title)
+        thread.SignalRate.connect(self.update_runtime_info_rate)
+        thread.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
 
     def _bind_thread_signal(self):
         """绑定子线程信号"""
-        # self.thread_search_comic.SignalStart.connect()
-        self.thread_search_comic.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_search_comic.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_search_comic.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_search_comic.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_search_comic)
         self.thread_search_comic.SignalFinished.connect(self.thread_search_comic_finished)
-        # self.thread_search_comic.SignalStopped.connect()
 
-        # self.thread_analyse_comic_info.SignalStart.connect()
-        self.thread_analyse_comic_info.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_analyse_comic_info.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_analyse_comic_info.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_analyse_comic_info.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_analyse_comic_info)
         self.thread_analyse_comic_info.SignalFinished.connect(self.thread_analyse_comic_info_finished)
-        # self.thread_analyse_comic_info.SignalStopped.connect()
 
-        # self.thread_analyse_image_info.SignalStart.connect()
-        self.thread_analyse_image_info.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_analyse_image_info.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_analyse_image_info.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_analyse_image_info.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_analyse_image_info)
         self.thread_analyse_image_info.SignalFinished.connect(self.thread_analyse_image_info_finished)
-        # self.thread_analyse_image_info.SignalStopped.connect()
 
-        # self.thread_compare_comic.SignalStart.connect()
-        self.thread_compare_comic.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_compare_comic.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_compare_comic.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_compare_comic.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_compare_comic)
         self.thread_compare_comic.SignalFinished.connect(self.thread_compare_comic_finished)
-        # self.thread_compare_comic.SignalStopped.connect()
 
-        # self.thread_save_comic.SignalStart.connect()
-        self.thread_save_comic.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_save_comic.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_save_comic.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_save_comic.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_save_comic)
         self.thread_save_comic.SignalFinished.connect(self.thread_save_comic_info_finished)
-        # self.thread_save_comic.SignalStopped.connect()
 
-        # self.thread_save_image.SignalStart.connect()
-        self.thread_save_image.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_save_image.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_save_image.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_save_image.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_save_image)
         self.thread_save_image.SignalFinished.connect(self.thread_save_image_info_finished)
-        # self.thread_save_image.SignalStopped.connect()
 
-        # self.thread_refresh_comic_db.SignalStart.connect()
-        self.thread_refresh_comic_db.SignalIndex.connect(self.update_runtime_info_index)
-        self.thread_refresh_comic_db.SignalInfo.connect(self.update_runtime_info_title)
-        self.thread_refresh_comic_db.SignalRate.connect(self.update_runtime_info_rate)
-        self.thread_refresh_comic_db.SignalRuntimeInfo.connect(self.update_runtime_info_textline)
+        self._bind_thread_progress_signal(self.thread_refresh_comic_db)
         self.thread_refresh_comic_db.SignalFinished.connect(self.thread_refresh_comic_db_finished)
-        # self.thread_refresh_comic_db.SignalStopped.connect()

@@ -5,8 +5,7 @@ from .runtime_info_viewer import RuntimeInfoViewer
 
 
 def get_presenter() -> RuntimeInfoPresenter:
-    """获取模块的Presenter"""
+    """获取模块的 Presenter。"""
     viewer = RuntimeInfoViewer()
     model = RuntimeInfoModel()
-    presenter = RuntimeInfoPresenter(viewer, model)
-    return presenter
+    return RuntimeInfoPresenter(viewer, model)

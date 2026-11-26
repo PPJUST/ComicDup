@@ -22,24 +22,15 @@ class SettingMatchViewer(QWidget):
         self.ui = Ui_Form()
         self.ui.setupUi(self)
 
-        # 设置数值类选项的上下限
+        # 设置数值类选项的上下限，线程数上限为 CPU 逻辑核心数
+        cpu_count = os.cpu_count() or 1
         self.ui.spinBox_extract_pages.setRange(1, 100)
         self.ui.spinBox_same_parent_folder.setRange(1, 10)
-        self.ui.spinBox_thread_count.setRange(1, os.cpu_count())  # 上限为cpu逻辑核心数
+        self.ui.spinBox_thread_count.setRange(1, cpu_count)
 
-        # 加载初始设置
-        self._load_setting()
-
-        # 绑定信号
         self._bind_signal()
-
-        # 安装事件过滤器，禁用滚轮动作
-        self.ui.spinBox_thread_count.installEventFilter(self)
-        self.ui.spinBox_extract_pages.installEventFilter(self)
-        self.ui.spinBox_same_parent_folder.installEventFilter(self)
-
-        # 隐藏已经弃用的选项
-        self.ui.checkBox_match_similar_filename.setVisible(False)
+        self._disable_mouse_wheel()
+        self._hide_unused_options()
 
     def set_extract_pages(self, count: int):
         """设置提取页数"""
@@ -71,34 +62,50 @@ class SettingMatchViewer(QWidget):
 
     def set_options_state(self, is_enable: bool):
         """设置选项启用/禁用"""
-        self.ui.spinBox_extract_pages.setEnabled(is_enable)
-        self.ui.checkBox_match_cache.setEnabled(is_enable)
-        self.ui.checkBox_match_near_page_count.setEnabled(is_enable)
-        self.ui.checkBox_same_parent_folder.setEnabled(is_enable)
-        self.ui.spinBox_same_parent_folder.setEnabled(is_enable)
-        self.ui.spinBox_thread_count.setEnabled(is_enable)
-
-    def _load_setting(self):
-        """加载初始设置"""
-        pass
+        option_widgets = (
+            self.ui.spinBox_extract_pages,
+            self.ui.checkBox_match_cache,
+            self.ui.checkBox_match_near_page_count,
+            self.ui.checkBox_same_parent_folder,
+            self.ui.spinBox_same_parent_folder,
+            self.ui.spinBox_thread_count,
+        )
+        for widget in option_widgets:
+            widget.setEnabled(is_enable)
 
     def _bind_signal(self):
-        """绑定信号"""
-        self.ui.spinBox_extract_pages.valueChanged.connect(self.ChangeExtractPages.emit)
-        self.ui.checkBox_match_cache.stateChanged.connect(self.ChangeIsMatchCache.emit)
-        self.ui.checkBox_match_near_page_count.stateChanged.connect(self.ChangeIsMatchNearPageCount.emit)
-        self.ui.checkBox_same_parent_folder.stateChanged.connect(self.ChangeIsMatchSameParentFolder.emit)
-        self.ui.spinBox_same_parent_folder.valueChanged.connect(self.ChangeSameParentFolderLevel.emit)
-        self.ui.checkBox_match_similar_filename.stateChanged.connect(self.ChangeIsMatchSimilarFilename.emit)
-        self.ui.spinBox_thread_count.valueChanged.connect(self.ChangeThreadCount.emit)
+        """绑定控件信号"""
+        signal_slots = (
+            (self.ui.spinBox_extract_pages.valueChanged, self.ChangeExtractPages.emit),
+            (self.ui.checkBox_match_cache.toggled, self.ChangeIsMatchCache.emit),
+            (self.ui.checkBox_match_near_page_count.toggled, self.ChangeIsMatchNearPageCount.emit),
+            (self.ui.checkBox_same_parent_folder.toggled, self.ChangeIsMatchSameParentFolder.emit),
+            (self.ui.spinBox_same_parent_folder.valueChanged, self.ChangeSameParentFolderLevel.emit),
+            (self.ui.checkBox_match_similar_filename.toggled, self.ChangeIsMatchSimilarFilename.emit),
+            (self.ui.spinBox_thread_count.valueChanged, self.ChangeThreadCount.emit),
+        )
+        for signal, slot in signal_slots:
+            signal.connect(slot)
+
+    def _disable_mouse_wheel(self):
+        """禁止通过滚轮修改数值"""
+        option_widgets = (
+            self.ui.spinBox_extract_pages,
+            self.ui.spinBox_same_parent_folder,
+            self.ui.spinBox_thread_count,
+        )
+        for widget in option_widgets:
+            widget.installEventFilter(self)
+
+    def _hide_unused_options(self):
+        """隐藏暂不开放的相似文件名选项"""
+        self.ui.checkBox_match_similar_filename.setVisible(False)
 
     def eventFilter(self, obj, event):
-        # 拦截控件的滚轮动作
-        if isinstance(obj, QComboBox) and event.type() == QEvent.Wheel:
-            return True
-        elif isinstance(obj, QSpinBox) and event.type() == QEvent.Wheel:
-            return True
-        # 其他事件正常传递
+        """拦截下拉框和数值框的滚轮事件"""
+        if event.type() == QEvent.Wheel:
+            if isinstance(obj, (QComboBox, QSpinBox)):
+                return True
         return super().eventFilter(obj, event)
 
 

@@ -11,112 +11,136 @@ from components.widget_search_list.res.icon_base64 import ICON_ARCHIVE, ICON_FOL
 
 class TableWidgetFilelist(QTableWidget):
     """用于显示文件列表的表格控件"""
-    Deleted = Signal(name="删除行项目")
+    PathsChanged = Signal(name="路径改变")
+
+    COLUMN_DELETE = 0
+    COLUMN_TYPE = 1
+    COLUMN_NAME = 2
+    COLUMN_PATH = 3
+
+    DELETE_BUTTON_STYLE = """
+        background-color: transparent;
+        border: none;
+        color: red;
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        # 设置表格列数
         self.setColumnCount(4)
-        # 设置列标题
-        self.setHorizontalHeaderLabels(['', '类型', '文件名', '文件路径'])
-        # 隐藏行号
+        self.setHorizontalHeaderLabels(["", "类型", "文件名", "文件路径"])
         self.verticalHeader().setVisible(False)
-        # 设置列宽
-        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+
+        header = self.horizontalHeader()
+        header.setSectionResizeMode(self.COLUMN_DELETE, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(self.COLUMN_TYPE, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(self.COLUMN_NAME, QHeaderView.Stretch)
+        header.setSectionResizeMode(self.COLUMN_PATH, QHeaderView.Stretch)
 
     def get_paths(self):
         """获取所有文件路径"""
         paths = []
         for row in range(self.rowCount()):
-            paths.append(self.item(row, 3).text())
+            paths.append(self.item(row, self.COLUMN_PATH).text())
         return paths
 
     def add_row(self, filepath):
         """添加一行数据"""
-        # 插入到最后一行
-        row = self.rowCount()
-        self.insertRow(row)
+        self._append_row(filepath)
+        self.PathsChanged.emit()
 
-        # 第一列：删除按钮
-        button_delete = QPushButton("X")
-        button_delete.setStyleSheet("""
-            background-color: transparent;
-            border: none; 
-            color: red; 
-            """)
-        # 绑定删除按钮事件
-        button_delete.clicked.connect(lambda checked, r=row: self.remove_row(r))
-        # 添加到表格
-        self.setCellWidget(row, 0, button_delete)
-
-        # 第二列：文件类型图标
-        item_icon = QTableWidgetItem()
-        filetype = self.check_filetype(filepath)
-        if isinstance(filetype, FileType.Archive):
-            icon = lzytools_Qt.convert_base64_image_to_pixmap(ICON_ARCHIVE)
-        elif isinstance(filetype, FileType.Folder):
-            icon = lzytools_Qt.convert_base64_image_to_pixmap(ICON_FOLDER)
-        else:
-            icon = lzytools_Qt.convert_base64_image_to_pixmap(ICON_WARNING)
-        item_icon.setIcon(icon)
-        item_icon.setFlags(item_icon.flags() & ~Qt.ItemIsEditable)  # 设置不可编辑
-        self.setItem(row, 1, item_icon)
-
-        # 第三列：文件标题
-        item_filetitle = QTableWidgetItem()
-        item_filetitle.setText(os.path.basename(filepath))
-        item_filetitle.setFlags(item_filetitle.flags() & ~Qt.ItemIsEditable)  # 设置不可编辑
-        item_filetitle.setToolTip(filepath)
-        self.setItem(row, 2, item_filetitle)
-
-        # 第四列：文件路径
-        item_filepath = QTableWidgetItem()
-        item_filepath.setText(filepath)
-        item_filepath.setFlags(item_filepath.flags() & ~Qt.ItemIsEditable)  # 设置不可编辑
-        item_filepath.setToolTip(filepath)
-        self.setItem(row, 3, item_filepath)
+    def add_rows(self, filepaths):
+        """批量添加多行数据"""
+        added_count = 0
+        for filepath in filepaths:
+            self._append_row(filepath)
+            added_count += 1
+        if added_count > 0:
+            self.PathsChanged.emit()
 
     def remove_row(self, row):
         """删除指定行"""
-        if 0 <= row < self.rowCount():
-            self.removeRow(row)
-            # 重新绑定所有删除按钮，因为删除一行后其他行的索引会变化
-            self._rebind_delete_buttons()
-        self.Deleted.emit()
+        self._remove_rows([row])
 
     def remove_useless_row(self):
         """删除无效行"""
-        for row in range(self.rowCount() - 1, -1, -1):  # 从最后一行检查到第一行，防止删除前一行后导致索引改变而row不变
-            filepath = self.item(row, 3).text()
+        rows_to_remove = []
+        for row in range(self.rowCount()):
+            filepath = self.item(row, self.COLUMN_PATH).text()
             if not os.path.exists(filepath):
-                self.remove_row(row)
+                rows_to_remove.append(row)
+        self._remove_rows(rows_to_remove)
 
     def clear(self):
         """清空所有行"""
+        if self.rowCount() == 0:
+            return
         self.setRowCount(0)
+        self.PathsChanged.emit()
 
-    def _rebind_delete_buttons(self):
-        """重新绑定所有删除按钮"""
+    def _append_row(self, filepath):
+        """在表格末尾插入一行，不触发路径改变信号"""
+        row = self.rowCount()
+        self.insertRow(row)
+
+        button_delete = QPushButton("X")
+        button_delete.setStyleSheet(self.DELETE_BUTTON_STYLE)
+        button_delete.clicked.connect(self._remove_row_by_button)
+        self.setCellWidget(row, self.COLUMN_DELETE, button_delete)
+
+        item_icon = self._create_item("")
+        item_icon.setIcon(self._get_filetype_icon(filepath))
+        self.setItem(row, self.COLUMN_TYPE, item_icon)
+
+        item_name = self._create_item(os.path.basename(filepath))
+        self.setItem(row, self.COLUMN_NAME, item_name)
+
+        item_path = self._create_item(filepath)
+        self.setItem(row, self.COLUMN_PATH, item_path)
+
+    def _create_item(self, text):
+        """创建不可编辑的表格项"""
+        item = QTableWidgetItem(text)
+        item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+        item.setToolTip(text)
+        return item
+
+    def _get_filetype_icon(self, filepath):
+        """根据文件类型获取图标"""
+        filetype = self.check_filetype(filepath)
+        if isinstance(filetype, FileType.Archive):
+            icon_data = ICON_ARCHIVE
+        elif isinstance(filetype, FileType.Folder):
+            icon_data = ICON_FOLDER
+        else:
+            icon_data = ICON_WARNING
+        return lzytools_Qt.convert_base64_image_to_pixmap(icon_data)
+
+    def _remove_row_by_button(self, checked=False):
+        """删除删除按钮所在的行"""
+        button = self.sender()
         for row in range(self.rowCount()):
-            button_delete: QPushButton = self.cellWidget(row, 0)
-            if button_delete:
-                # 重新绑定事件
-                button_delete.clicked.disconnect()
-                button_delete.clicked.connect(lambda checked, r=row: self.remove_row(r))
+            if self.cellWidget(row, self.COLUMN_DELETE) is button:
+                self.remove_row(row)
+                return
+
+    def _remove_rows(self, rows):
+        """批量删除行，并在实际删除后通知外部"""
+        removed = False
+        for row in sorted(rows, reverse=True):
+            if 0 <= row < self.rowCount():
+                self.removeRow(row)
+                removed = True
+        if removed:
+            self.PathsChanged.emit()
 
     @staticmethod
     def check_filetype(filepath):
         """检查文件类型，仅识别文件夹/压缩文件"""
         if not os.path.exists(filepath):
             return FileType.Error()
-        else:
-            if os.path.isdir(filepath):
-                return FileType.Folder()
-            elif lzytools_archive.is_archive(filepath) or lzytools_archive.is_archive_by_filename(
-                    os.path.basename(filepath)):
-                return FileType.Archive()
-            else:
-                return FileType.Unknown()
+        if os.path.isdir(filepath):
+            return FileType.Folder()
+        if lzytools_archive.is_archive(filepath) or lzytools_archive.is_archive_by_filename(
+                os.path.basename(filepath)):
+            return FileType.Archive()
+        return FileType.Unknown()

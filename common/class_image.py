@@ -13,6 +13,9 @@ from common.class_config import TYPES_HASH_ALGORITHM, SimilarAlgorithm, FileType
 class ImageInfoBase(ABC):
     """图片信息基类"""
 
+    # 支持的 hash 长度
+    HASH_LENGTHS = (64, 144, 256)
+
     def __init__(self, image_path: str):
         # 图片路径
         self.image_path: str = os.path.normpath(image_path)
@@ -70,57 +73,44 @@ class ImageInfoBase(ABC):
     def get_numpy_image(self):
         """获取图片的numpy数组对象"""
 
-    def update_hash(self, hash_: str, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
-        """更新hash值"""
-        if isinstance(hash_type, SimilarAlgorithm.aHash):
-            if hash_length == 64:
-                self.aHash_64 = hash_
-            elif hash_length == 144:
-                self.aHash_144 = hash_
-            elif hash_length == 256:
-                self.aHash_256 = hash_
-        elif isinstance(hash_type, SimilarAlgorithm.pHash):
-            if hash_length == 64:
-                self.pHash_64 = hash_
-            elif hash_length == 144:
-                self.pHash_144 = hash_
-            elif hash_length == 256:
-                self.pHash_256 = hash_
-        elif isinstance(hash_type, SimilarAlgorithm.dHash):
-            if hash_length == 64:
-                self.dHash_64 = hash_
-            elif hash_length == 144:
-                self.dHash_144 = hash_
-            elif hash_length == 256:
-                self.dHash_256 = hash_
+    @staticmethod
+    def _is_hash_type(hash_type, algorithm):
+        """判断传入的是算法类还是算法实例"""
+        return isinstance(hash_type, algorithm) or hash_type == algorithm
 
-    def get_hash(self, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
-        """获取指定的hash值"""
-        if isinstance(hash_type, SimilarAlgorithm.aHash) or hash_type == SimilarAlgorithm.aHash:
-            if hash_length == 64:
-                return self.aHash_64
-            elif hash_length == 144:
-                return self.aHash_144
-            elif hash_length == 256:
-                return self.aHash_256
-        elif isinstance(hash_type, SimilarAlgorithm.pHash) or hash_type == SimilarAlgorithm.pHash:
-            if hash_length == 64:
-                return self.pHash_64
-            elif hash_length == 144:
-                return self.pHash_144
-            elif hash_length == 256:
-                return self.pHash_256
-        elif isinstance(hash_type, SimilarAlgorithm.dHash) or hash_type == SimilarAlgorithm.dHash:
-            if hash_length == 64:
-                return self.dHash_64
-            elif hash_length == 144:
-                return self.dHash_144
-            elif hash_length == 256:
-                return self.dHash_256
+    def _get_hash_field_name(self, hash_type, hash_length):
+        """根据算法和长度得到 hash 属性名，不支持时返回空字符串"""
+        if hash_length not in self.HASH_LENGTHS:
+            return ''
+
+        if self._is_hash_type(hash_type, SimilarAlgorithm.aHash):
+            return 'aHash_' + str(hash_length)
+        if self._is_hash_type(hash_type, SimilarAlgorithm.pHash):
+            return 'pHash_' + str(hash_length)
+        if self._is_hash_type(hash_type, SimilarAlgorithm.dHash):
+            return 'dHash_' + str(hash_length)
 
         return ''
 
-    """手动更新参数的方法"""
+    def update_hash(self, hash_: str, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
+        """更新 hash 值"""
+        field_name = self._get_hash_field_name(hash_type, hash_length)
+        if field_name:
+            setattr(self, field_name, hash_)
+
+    def get_hash(self, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
+        """获取指定的 hash 值"""
+        field_name = self._get_hash_field_name(hash_type, hash_length)
+        if field_name:
+            return getattr(self, field_name)
+
+        return ''
+
+    def _save_calculated_hash(self, hash_: str, hash_type: TYPES_HASH_ALGORITHM):
+        """保存计算得到的 hash 值，按实际结果长度选择属性"""
+        self.update_hash(hash_, hash_type, len(hash_))
+
+    # 手动更新参数的方法
 
     def update_filesize(self, filesize: int):
         """更新图片大小"""
@@ -146,46 +136,19 @@ class ImageInfoBase(ABC):
 class ImageInfoFolder(ImageInfoBase):
     """文件夹类漫画的图片信息类"""
 
-    def __init__(self, image_path: str):
-        super().__init__(image_path)
-
     def calc_filesize(self):
-        super().calc_filesize()
         self.filesize = lzytools.file.get_size(self.image_path)
 
     def calc_hash(self, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
-        super().calc_hash(hash_type, hash_length)
         hash_ = function_image.calc_image_hash(self.image_path, hash_type, hash_length)
-
-        if isinstance(hash_type, SimilarAlgorithm.aHash):
-            if len(hash_) == 64:
-                self.aHash_64 = hash_
-            elif len(hash_) == 144:
-                self.aHash_144 = hash_
-            elif len(hash_) == 256:
-                self.aHash_256 = hash_
-        elif isinstance(hash_type, SimilarAlgorithm.pHash):
-            if len(hash_) == 64:
-                self.pHash_64 = hash_
-            elif len(hash_) == 144:
-                self.pHash_144 = hash_
-            elif len(hash_) == 256:
-                self.pHash_256 = hash_
-        elif isinstance(hash_type, SimilarAlgorithm.dHash):
-            if len(hash_) == 64:
-                self.dHash_64 = hash_
-            elif len(hash_) == 144:
-                self.dHash_144 = hash_
-            elif len(hash_) == 256:
-                self.dHash_256 = hash_
+        self._save_calculated_hash(hash_, hash_type)
 
     def is_useful(self):
-        super().is_useful()
-        if os.path.exists(self.image_path):
-            filesize_latest = lzytools.file.get_size(self.image_path)
-            return filesize_latest == self.filesize
+        if not os.path.exists(self.image_path):
+            return False
 
-        return False
+        filesize_latest = lzytools.file.get_size(self.image_path)
+        return filesize_latest == self.filesize
 
     def get_numpy_image(self):
         # 特别说明：如果直接读取为numpy图片，由于压缩文件类漫画是先读取bytes再转换为numpy，两者进行SSIM计算时，由于编码转换问题，会导致SSIM值失真
@@ -194,7 +157,6 @@ class ImageInfoFolder(ImageInfoBase):
         return numpy_image
 
     def calc_faker_path(self):
-        super().calc_faker_path()
         self.faker_path = self.image_path
 
 
@@ -203,47 +165,22 @@ class ImageInfoArchive(ImageInfoBase):
 
     def __init__(self, image_path: str):
         super().__init__(image_path)
-        # 保留压缩文件的原始图片路径
-        self.image_path: str = image_path
+        # 覆盖基类规范化后的路径，保留压缩文件内部路径的原样
+        self.image_path = image_path
 
     def calc_filesize(self):
-        super().calc_filesize()
-
         self.filesize = function_archive.get_filesize_inside(self.belong_comic_path, self.image_path)
 
     def calc_hash(self, hash_type: TYPES_HASH_ALGORITHM, hash_length: int):
-        super().calc_hash(hash_type, hash_length)
         hash_ = function_image.calc_archive_image_hash(self.belong_comic_path, self.image_path, hash_type, hash_length)
-
-        if isinstance(hash_type, SimilarAlgorithm.aHash):
-            if len(hash_) == 64:
-                self.aHash_64 = hash_
-            elif len(hash_) == 144:
-                self.aHash_144 = hash_
-            elif len(hash_) == 256:
-                self.aHash_256 = hash_
-        elif isinstance(hash_type, SimilarAlgorithm.pHash):
-            if len(hash_) == 64:
-                self.pHash_64 = hash_
-            elif len(hash_) == 144:
-                self.pHash_144 = hash_
-            elif len(hash_) == 256:
-                self.pHash_256 = hash_
-        elif isinstance(hash_type, SimilarAlgorithm.dHash):
-            if len(hash_) == 64:
-                self.dHash_64 = hash_
-            elif len(hash_) == 144:
-                self.dHash_144 = hash_
-            elif len(hash_) == 256:
-                self.dHash_256 = hash_
+        self._save_calculated_hash(hash_, hash_type)
 
     def is_useful(self):
-        super().is_useful()
-        if os.path.exists(self.belong_comic_path):
-            filesize_latest = function_archive.get_filesize_inside(self.belong_comic_path, self.image_path)
-            return filesize_latest == self.filesize
+        if not os.path.exists(self.belong_comic_path):
+            return False
 
-        return False
+        filesize_latest = function_archive.get_filesize_inside(self.belong_comic_path, self.image_path)
+        return filesize_latest == self.filesize
 
     def get_numpy_image(self):
         bytes_image = lzytools_archive.read_image(self.belong_comic_path, self.image_path)
@@ -251,5 +188,4 @@ class ImageInfoArchive(ImageInfoBase):
         return numpy_image
 
     def calc_faker_path(self):
-        super().calc_faker_path()
         self.faker_path = os.path.normpath(os.path.join(self.belong_comic_path, self.image_path))

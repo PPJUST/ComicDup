@@ -6,7 +6,7 @@ from .similar_group_preview_viewer import SimilarGroupPreviewViewer
 
 
 def get_presenter() -> SimilarGroupPreviewPresenter:
-    """获取模块的Presenter"""
+    """获取模块的 Presenter"""
     viewer = SimilarGroupPreviewViewer()
     model = SimilarGroupPreviewModel()
     presenter = SimilarGroupPreviewPresenter(viewer, model)

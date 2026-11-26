@@ -13,29 +13,33 @@ from thread.thread_pattern import ThreadPattern
 class ThreadSearchComic(ThreadPattern):
     """子线程-搜索符合条件的文件夹类/压缩文件类漫画"""
 
+    DEFAULT_PAGES_LOWER_LIMIT = 4
+    DEFAULT_IS_CHECK_ARCHIVE = False
+    DEFAULT_IS_ALLOW_OTHER_FILETYPES = False
+
     def __init__(self):
         super().__init__()
         self.step_index = 1
         self.step_info = '搜索漫画'
 
-        # 搜素列表
+        # 搜索列表
         self.search_list = []
         # 搜索到的漫画清单
         self.comics_path = []
 
         # 漫画识别条件
-        self.pages_lower_limit = 4  # 漫画页数下限
-        self.is_check_archive = False  # 是否识别压缩文件类漫画
-        self.is_allow_other_filetypes = False  # 是否允许包含其他类型的文件
+        self.pages_lower_limit = self.DEFAULT_PAGES_LOWER_LIMIT
+        self.is_check_archive = self.DEFAULT_IS_CHECK_ARCHIVE
+        self.is_allow_other_filetypes = self.DEFAULT_IS_ALLOW_OTHER_FILETYPES
 
     def initialize(self):
         """初始化"""
         super().initialize()
         self.search_list = []
         self.comics_path = []
-        self.pages_lower_limit = 4
-        self.is_check_archive = False
-        self.is_allow_other_filetypes = False
+        self.pages_lower_limit = self.DEFAULT_PAGES_LOWER_LIMIT
+        self.is_check_archive = self.DEFAULT_IS_CHECK_ARCHIVE
+        self.is_allow_other_filetypes = self.DEFAULT_IS_ALLOW_OTHER_FILETYPES
 
     def get_comics_path(self):
         """获取搜索到的漫画清单"""
@@ -61,74 +65,136 @@ class ThreadSearchComic(ThreadPattern):
         super().run()
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '开始搜索漫画')
         print('开始子线程 搜索漫画')
+
         # 剔除搜索路径中包含的子路径
-        search_list = lzytools.file.remove_subpaths(self.search_list)
+        search_paths = lzytools.file.remove_subpaths(self.search_list)
 
         # 提取搜索列表中的所有文件路径
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '正在提取文件路径')
-        files_in_search_list = lzytools.file.get_files_in_paths(search_list)
+        all_files = lzytools.file.get_files_in_paths(search_paths)
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '完成提取文件路径')
 
-        # 将提取的文件按父目录写入一个字典
-        dir_dict = dict()
-        for file in files_in_search_list:
-            dir_ = os.path.dirname(file)
-            if dir_ not in dir_dict:
-                dir_dict[dir_] = set()
-            dir_dict[dir_].add(file)
+        # 将提取的文件按父目录分组
+        files_by_dir = self._group_files_by_dir(all_files)
 
-        # 筛选符合条件的漫画
-        comics_path = set()
         # 搜索文件夹类漫画
-        dir_count = len(dir_dict)
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '搜索文件夹类漫画')
-        for index_dir, (dir_, files) in enumerate(dir_dict.items(), start=1):
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'检查文件夹：{dir_}')
-            self.SignalRate.emit(f'{index_dir}/{dir_count}')
-            if not os.path.exists(dir_):
-                continue
-            # 如果文件夹中存在子文件夹，则不视为漫画
-            if len(os.listdir(dir_)) != len(files):
-                continue
-            # 提取文件夹中的所有图片
-            images = [i for i in files if function_file.is_image_by_filename(i)]
-            # 检查图片数量下限
-            if len(images) < self.pages_lower_limit:
-                continue
-            # 检查是否允许包含其他类型的文件
-            if not self.is_allow_other_filetypes and len(images) != len(files):
-                continue
-            comics_path.add(dir_)
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'识别为文件夹类漫画：{dir_}')
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '文件夹类漫画搜索完成')
+        comic_paths = set()
+        folder_comics = self._search_folder_comics(files_by_dir)
+        comic_paths.update(folder_comics)
 
         # 搜索压缩文件类漫画
         if self.is_check_archive:
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '搜索压缩文件类漫画')
-            # 提取文件列表中的压缩文件
-            archives = [i for i in files_in_search_list if function_archive.is_archive_by_filename(i)]
-            archive_count = len(archives)
-            for index_archive, archive in enumerate(archives, start=1):
-                self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'检查压缩文件：{archive}')
-                self.SignalRate.emit(f'{index_archive}/{archive_count}')
-                if not os.path.exists(archive):
-                    continue
-                # 提取压缩文件中的所有图片
-                images = function_archive.get_images_in_archive(archive)
-                # 检查图片数量下限
-                if len(images) < self.pages_lower_limit:
-                    continue
-                # 检查是否允许包含其他类型的文件
-                # if not self.is_allow_other_filetypes and len(images) != len(files):
-                #     continue
-                comics_path.add(archive)
-                self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'识别为文件夹类漫画：{archive}')
-            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '压缩文件类漫画搜索完成')
+            archive_comics = self._search_archive_comics(all_files)
+            comic_paths.update(archive_comics)
 
-        # 赋值变量
-        self.comics_path = natsort.os_sorted(list(comics_path))
+        self._finish_search(comic_paths)
 
-        # 结束后发送信号
+    def _group_files_by_dir(self, all_files):
+        """将文件按所在目录分组，同一个目录只保留一份文件集合"""
+        files_by_dir = {}
+        for file_path in all_files:
+            dir_path = os.path.dirname(file_path)
+            if dir_path not in files_by_dir:
+                files_by_dir[dir_path] = set()
+            files_by_dir[dir_path].add(file_path)
+        return files_by_dir
+
+    def _search_folder_comics(self, files_by_dir):
+        """搜索所有文件夹类漫画"""
+        comic_paths = set()
+        total = len(files_by_dir)
+        index = 1
+
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '搜索文件夹类漫画')
+        for dir_path in files_by_dir:
+            files = files_by_dir[dir_path]
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'检查文件夹：{dir_path}')
+            self.SignalRate.emit(f'{index}/{total}')
+            index = index + 1
+
+            if self._is_folder_comic(dir_path, files):
+                comic_paths.add(dir_path)
+                self.SignalRuntimeInfo.emit(
+                    TypeRuntimeInfo.RateInfo,
+                    f'识别为文件夹类漫画：{dir_path}'
+                )
+
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '文件夹类漫画搜索完成')
+        return comic_paths
+
+    def _is_folder_comic(self, dir_path, files):
+        """判断指定文件夹是否符合漫画条件"""
+        if not os.path.exists(dir_path):
+            return False
+
+        # 如果文件夹中存在子文件夹，则不视为漫画
+        if len(os.listdir(dir_path)) != len(files):
+            return False
+
+        image_files = self._get_image_files(files)
+
+        # 检查图片数量下限
+        if len(image_files) < self.pages_lower_limit:
+            return False
+
+        # 检查是否允许包含其他类型的文件
+        if not self.is_allow_other_filetypes and len(image_files) != len(files):
+            return False
+
+        return True
+
+    def _get_image_files(self, files):
+        """从文件集合中提取图片文件"""
+        image_files = []
+        for file_path in files:
+            if function_file.is_image_by_filename(file_path):
+                image_files.append(file_path)
+        return image_files
+
+    def _search_archive_comics(self, all_files):
+        """搜索所有压缩文件类漫画"""
+        comic_paths = set()
+        archives = self._get_archives(all_files)
+        total = len(archives)
+        index = 1
+
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '搜索压缩文件类漫画')
+        for archive_path in archives:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, f'检查压缩文件：{archive_path}')
+            self.SignalRate.emit(f'{index}/{total}')
+            index = index + 1
+
+            if not os.path.exists(archive_path):
+                continue
+
+            # 提取压缩文件中的所有图片
+            images = function_archive.get_images_in_archive(archive_path)
+
+            # 检查图片数量下限
+            if len(images) < self.pages_lower_limit:
+                continue
+
+            comic_paths.add(archive_path)
+            self.SignalRuntimeInfo.emit(
+                TypeRuntimeInfo.RateInfo,
+                f'识别为压缩文件类漫画：{archive_path}'
+            )
+
+        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '压缩文件类漫画搜索完成')
+        return comic_paths
+
+    def _get_archives(self, all_files):
+        """从所有文件中提取压缩文件"""
+        archives = []
+        for file_path in all_files:
+            if function_archive.is_archive_by_filename(file_path):
+                archives.append(file_path)
+        return archives
+
+    def _finish_search(self, comic_paths):
+        """保存搜索结果并发送结束信号"""
+        self.comics_path = natsort.os_sorted(list(comic_paths))
+
         print('结束子线程 搜索漫画')
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '完成漫画搜索')
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, f'共搜索到{len(self.comics_path)}本漫画')

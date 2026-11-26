@@ -8,34 +8,43 @@ class WindowViewer(QMainWindow):
     """主窗口的界面组件"""
     Resized = Signal(name='更新窗口尺寸')
 
+    PAGE_SEARCH_LIST = 0
+    PAGE_RUNNING_INFO = 1
+    PAGE_MATCH_RESULT = 1
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.ui = Ui_MainWindow()
         self.ui.setupUi(self)
 
-        # 定时器，用于延迟保存窗口尺寸
+        self._init_timer()
+        self._bind_signal()
+
+        # 切换到默认页
+        self.turn_page_search_list()
+
+    def _init_timer(self):
+        """初始化窗口尺寸延迟保存定时器"""
         self.timer = QTimer()
         self.timer.setSingleShot(True)
         self.timer.setInterval(500)
         self.timer.timeout.connect(self.Resized.emit)
 
-        # 绑定信号
+    def _bind_signal(self):
+        """绑定界面信号"""
         self.ui.pushButton_back_to_search_list.clicked.connect(self.turn_page_search_list)
-
-        # 切换到默认页
-        self.turn_page_search_list()
 
     def turn_page_search_list(self):
         """翻页到搜索目录页"""
-        self.ui.stackedWidget.setCurrentIndex(0)
+        self.ui.stackedWidget.setCurrentIndex(self.PAGE_SEARCH_LIST)
 
     def turn_page_running_info(self):
         """翻页到运行信息页"""
-        self.ui.stackedWidget.setCurrentIndex(1)
+        self.ui.stackedWidget.setCurrentIndex(self.PAGE_RUNNING_INFO)
 
     def turn_page_match_result(self):
         """翻页到结果预览页"""
-        self.ui.tabWidget.setCurrentIndex(1)
+        self.ui.tabWidget.setCurrentIndex(self.PAGE_MATCH_RESULT)
 
     def add_viewer_exec(self, widget):
         """添加功能区控件"""
@@ -80,6 +89,6 @@ class WindowViewer(QMainWindow):
 
 if __name__ == "__main__":
     app_ = QApplication()
-    program_ui = WindowViewer()
-    program_ui.show()
+    viewer = WindowViewer()
+    viewer.show()
     app_.exec()

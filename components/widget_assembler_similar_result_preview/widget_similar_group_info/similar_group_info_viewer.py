@@ -4,6 +4,7 @@ from PySide6.QtGui import QMouseEvent, Qt
 from PySide6.QtWidgets import QWidget, QApplication, QVBoxLayout, QHBoxLayout
 
 from common.class_sign import TYPE_SIGN_STATUS
+from components.widget_assembler_similar_result_preview.constants import VIEW_MODE_H
 from components.widget_assembler_similar_result_preview.widget_similar_group_info.res.icon_base64 import ICON_ZOOM_IN
 from components.widget_assembler_similar_result_preview.widget_similar_group_info.res.ui_similar_group_info import \
     Ui_Form
@@ -19,26 +20,20 @@ class SimilarGroupInfoViewer(QWidget):
         self.ui.setupUi(self)
 
         self.ui.scrollArea_similar_group.setWidgetResizable(True)
-
-        # 设置图标
         self.ui.toolButton_preview.setIcon(lzytools_Qt.convert_base64_image_to_pixmap(ICON_ZOOM_IN))
         self.ui.toolButton_preview.clicked.connect(self.Preview.emit)
 
     def set_view_mode(self, mode: str):
-        """设置当前组的视图模式
-        h横向视图，v纵向视图"""
-        self.widget = QWidget()
-
-        if mode == 'h':
-            new_layout = QHBoxLayout()
-            self.widget.setLayout(new_layout)
+        """设置当前组的视图模式，h 横向视图，v 纵向视图"""
+        if mode == VIEW_MODE_H:
+            layout = QHBoxLayout()
         else:
-            new_layout = QVBoxLayout()
-            self.widget.setLayout(new_layout)
+            layout = QVBoxLayout()
 
+        self.widget = QWidget()
+        self.widget.setLayout(layout)
         self.ui.scrollAreaWidgetContents_similar_group = self.widget
         self.ui.scrollArea_similar_group.setWidget(self.ui.scrollAreaWidgetContents_similar_group)
-
         self.ui.scrollAreaWidgetContents_similar_group.update()
 
     def set_group_index(self, index: int):
@@ -55,8 +50,7 @@ class SimilarGroupInfoViewer(QWidget):
 
     def set_group_sign(self, sign: TYPE_SIGN_STATUS):
         """设置当前组的标记"""
-        sign_str = sign.text
-        self.ui.label_sign.setText(sign_str)
+        self.ui.label_sign.setText(sign.text)
 
     def add_widget(self, widget: QWidget):
         """添加漫画项控件"""

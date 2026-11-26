@@ -29,77 +29,87 @@ class ThreadSaveComic(ThreadPattern):
         super().initialize()
         self.comic_info_list = []
 
-    def set_comic_info_list(self, comic_info_list):
+    def set_comic_info_list(self, comic_info_list: List[ComicInfoBase]):
+        """设置待保存的漫画信息列表"""
         self.comic_info_list = comic_info_list
 
     def set_db_comic_info(self, db_comic_info: DBComicInfo):
+        """设置漫画信息数据库"""
         self.db_comic_info = db_comic_info
 
     def set_db_image_info(self, db_image_info: DBImageInfo):
+        """设置图片信息数据库"""
         self.db_image_info = db_image_info
 
-    def get_comic_info_list(self):
+    def get_comic_info_list(self) -> List[ComicInfoBase]:
+        """获取待保存的漫画信息列表"""
         return self.comic_info_list
 
     def run(self):
+        """线程入口：批量保存漫画信息"""
         super().run()
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '正在保存漫画信息到本地数据库')
-        # 在保存漫画信息前，提取数据库中所有项目的(路径, 指纹)，用于判断漫画是否已经存在于数据库中
-        # 提取数据库中所有项目的指纹，用于判断漫画是否已存在于数据库但本地文件已被移动
         print('保存漫画信息到本地数据库')
-        db_fingerprint_list = self.db_comic_info.get_fingerprint_list()
-        db_path_fingerprint_list = self.db_comic_info.get_path_fingerprint_list()
+
+        # 一次性读取数据库中的现有记录，避免每条漫画都重复查询
+        db_fingerprints = set(self.db_comic_info.get_fingerprint_list())
+        db_path_fingerprints = set(self.db_comic_info.get_path_fingerprint_list())
+
         count = len(self.comic_info_list)
         for index, comic_info in enumerate(self.comic_info_list, start=1):
             self.SignalRate.emit(f'{index}/{count}')
-            # 在保存漫画信息前，考虑已存在于数据库中的项目
-            _check_tuple = (comic_info.filepath, comic_info.fingerprint)
-            is_comic_exist_db = comic_info.fingerprint in db_fingerprint_list
-            if is_comic_exist_db:  # 存在则分情况处理
-                is_need_add = _check_tuple not in db_path_fingerprint_list  # 如果指纹存在，但是(路径, 指纹)不存在，则可能是新增的相同漫画或旧漫画已经被移动
-                if is_need_add:
-                    self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice,
-                                                f'{comic_info.filename}可能已被移动，尝试更新数据库')
-                    comic_path_deleted = self.db_comic_info.update_comic_moved(comic_info)
-                    if comic_path_deleted:  # 如果返回了删除的漫画路径，则说明该漫画已被移动，同步移动图片数据库中的对应项
-                        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, f'更新图片数据库中对应的漫画数据')
-                        self.db_image_info.update_belong_comic_moved(comic_info.fingerprint,
-                                                                     old_comic_path=comic_path_deleted,
-                                                                     new_comic_path=comic_info.filepath)
-                    else:  # 否则，为新增了相同漫画的情形
-                        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, f'保存{comic_info.filename}到数据库')
-                        self.db_comic_info.add(comic_info)
-                else:  # 已存在且未移动则跳过
-                    self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, f'{comic_info.filename}已存在于数据库，跳过更新')
-                    continue
-            else:  # 不存在则新增
-                self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, f'保存{comic_info.filename}到数据库')
-                self.db_comic_info.add(comic_info)
+            self._save_one_comic(comic_info, db_fingerprints, db_path_fingerprints, show_tips=True)
 
         self.db_comic_info._vacuum()  # 手动重建一次数据库，清除已删除的数据
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成保存漫画信息到本地数据库')
         self.finished()
 
     def save_comic_info_without_infotips(self, comic_info: ComicInfoBase):
-        """保存漫画信息类，但不进行提示"""
+        """保存单条漫画信息，但不发送运行提示"""
         print('保存漫画信息到本地数据库，但不进行提示')
-        # 提取数据库中所有项目的指纹，用于判断漫画是否已存在于数据库但本地文件已被移动
-        db_fingerprint_list = self.db_comic_info.get_fingerprint_list()
-        db_path_fingerprint_list = self.db_comic_info.get_path_fingerprint_list()
-        # 在保存漫画信息前，考虑已存在于数据库中的项目
-        _check_tuple = (comic_info.filepath, comic_info.fingerprint)
-        is_comic_exist_db = comic_info.fingerprint in db_fingerprint_list
-        if is_comic_exist_db:  # 存在则分情况处理
-            is_need_add = _check_tuple not in db_path_fingerprint_list  # 如果指纹存在，但是(路径, 指纹)不存在，则可能是新增的相同漫画或旧漫画已经被移动
-            if is_need_add:
-                comic_path_deleted = self.db_comic_info.update_comic_moved(comic_info)
-                if comic_path_deleted:  # 如果返回了删除的漫画路径，则说明该漫画已被移动，同步移动图片数据库中的对应项
-                    self.db_image_info.update_belong_comic_moved(comic_info.fingerprint,
-                                                                 old_comic_path=comic_path_deleted,
-                                                                 new_comic_path=comic_info.filepath)
-                else:  # 否则，为新增了相同漫画的情形
-                    self.db_comic_info.add(comic_info)
-            else:  # 已存在且未移动则跳过
-                pass
-        else:  # 不存在则新增
-            self.db_comic_info.add(comic_info)
+        db_fingerprints = set(self.db_comic_info.get_fingerprint_list())
+        db_path_fingerprints = set(self.db_comic_info.get_path_fingerprint_list())
+        self._save_one_comic(comic_info, db_fingerprints, db_path_fingerprints, show_tips=False)
+
+    def _save_one_comic(self, comic_info: ComicInfoBase, db_fingerprints, db_path_fingerprints, show_tips: bool):
+        """根据数据库中的现有记录，决定新增、跳过还是处理文件移动"""
+        # 指纹不存在，直接新增
+        if comic_info.fingerprint not in db_fingerprints:
+            self._add_comic(comic_info, show_tips)
+            return
+
+        # 指纹存在且路径相同，说明记录已在数据库中，无需重复保存
+        path_fingerprint = (comic_info.filepath, comic_info.fingerprint)
+        if path_fingerprint in db_path_fingerprints:
+            self._notify(f'{comic_info.filename}已存在于数据库，跳过更新', show_tips)
+            return
+
+        # 指纹存在但路径不同，可能是漫画被移动，也可能是新增了内容相同的漫画
+        self._handle_comic_moved(comic_info, show_tips)
+
+    def _handle_comic_moved(self, comic_info: ComicInfoBase, show_tips: bool):
+        """处理指纹相同但路径不同的情况"""
+        self._notify(f'{comic_info.filename}可能已被移动，尝试更新数据库', show_tips)
+        old_comic_path = self.db_comic_info.update_comic_moved(comic_info)
+        if not old_comic_path:
+            # 没有找到已移动的记录，按新增相同漫画处理
+            self._add_comic(comic_info, show_tips)
+            return
+
+        # update_comic_moved 已新增当前记录，这里同步更新图片数据库中的所属路径
+        self._notify('更新图片数据库中对应的漫画数据', show_tips)
+        self.db_image_info.update_belong_comic_moved(
+            comic_info.fingerprint,
+            old_comic_path=old_comic_path,
+            new_comic_path=comic_info.filepath
+        )
+
+    def _add_comic(self, comic_info: ComicInfoBase, show_tips: bool):
+        """新增漫画信息到数据库"""
+        self._notify(f'保存{comic_info.filename}到数据库', show_tips)
+        self.db_comic_info.add(comic_info)
+
+    def _notify(self, message: str, show_tips: bool):
+        """按需发送运行提示"""
+        if show_tips:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, message)
