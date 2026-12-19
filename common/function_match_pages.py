@@ -88,8 +88,11 @@ def _find_best_hash_page(hashes_2: List[str], hash_1: str) -> Optional[int]:
     best_page = None
     best_distance = None
     for page_2, hash_2 in enumerate(hashes_2, start=1):
+        # 跳过空 hash，汉明距离无法计算时（位数不一致返回False）也跳过
+        if not hash_1 or not hash_2:
+            continue
         distance = lzytools_image.calc_hash_hamming_distance(hash_1, hash_2)
-        if distance > HASH_DISTANCE_THRESHOLD:
+        if isinstance(distance, bool) or distance > HASH_DISTANCE_THRESHOLD:
             continue
         if best_distance is None or distance < best_distance:
             best_distance = distance

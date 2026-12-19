@@ -359,7 +359,12 @@ class ThreadCompareComic(ThreadPattern):
     def _has_similar_hash(self, hash_list, compare_hash_list):
         """判断两组 hash 中是否存在汉明距离不高于阈值的组合"""
         for hash_1, hash_2 in itertools.product(hash_list, compare_hash_list):
+            if not hash_1 or not hash_2:
+                continue
             hamming_distance = lzytools_image.calc_hash_hamming_distance(hash_1, hash_2)
+            # 位数不一致时函数返回False，不能视为距离为0，直接跳过
+            if isinstance(hamming_distance, bool):
+                continue
             if hamming_distance <= self.hamming_distance:
                 return True
         return False
