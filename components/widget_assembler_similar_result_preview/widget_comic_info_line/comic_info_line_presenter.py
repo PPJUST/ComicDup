@@ -30,8 +30,11 @@ class ComicInfoLinePresenter(ComicInfoPresenterBase):
         filetype = comic_info.filetype
 
         self.viewer.set_filepath(comic_info.filepath)
-        if not os.path.exists(comic_info.preview_path):
-            comic_info.fix_preview_path()
+        if not comic_info.preview_path or not os.path.exists(comic_info.preview_path):
+            try:
+                comic_info.fix_preview_path()
+            except Exception as e:
+                print(f'生成预览图失败：{e}')
         self.viewer.set_preview(comic_info.preview_path)
 
         # 按文件类型显示图标

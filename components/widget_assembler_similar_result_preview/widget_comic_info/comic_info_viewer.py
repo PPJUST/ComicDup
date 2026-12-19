@@ -60,7 +60,7 @@ class ComicInfoViewer(QFrame):
 
     def set_preview(self, preview_path: str):
         """设置漫画的预览图片"""
-        self.ui.label_preview.setPixmap(QPixmap(preview_path))
+        self.ui.label_preview.setPixmap(QPixmap(preview_path or ''))
 
     def set_similarity(self, similarity: str):
         """设置相似度，参数为百分比文本，例如 90%"""

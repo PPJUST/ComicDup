@@ -60,7 +60,7 @@ class ComicInfoLineViewer(QFrame):
 
     def set_preview(self, preview_path: str):
         """设置漫画的预览图片"""
-        self.ui.label_preview.setPixmap(QPixmap(preview_path))
+        self.ui.label_preview.setPixmap(QPixmap(preview_path or ''))
 
     def set_attribute_circle_name(self, circle_name: list):
         """设置社团名称"""

@@ -83,14 +83,30 @@ class ComicInfoBase(ABC):
         """保存预览小图到缓存目录（手动调用，避免分析漫画信息时重复创建）"""
 
     def fix_preview_path(self):
-        """重新生成预览图，并保持原预览图路径不变"""
+        """重新生成预览图，并保持原预览图路径不变；原路径为空时直接使用新路径"""
         old_preview_path = self.preview_path
         self.save_preview_image()
+        new_preview_path = self.preview_path
+
+        # 没有可用的预览图（例如漫画无图片），保持无预览状态
+        if not new_preview_path:
+            return
+
+        # 原预览路径为空，直接保留新生成的路径
+        if not old_preview_path:
+            return
+
+        # 新旧路径相同，无需移动
+        if os.path.normcase(os.path.normpath(new_preview_path)) == os.path.normcase(
+                os.path.normpath(old_preview_path)):
+            self.preview_path = old_preview_path
+            return
 
         dirpath = os.path.dirname(old_preview_path)
         if dirpath:
             os.makedirs(dirpath, exist_ok=True)
-        os.rename(self.preview_path, old_preview_path)
+        # 目标文件已存在时覆盖，避免 Windows 下 os.rename 抛出 FileExistsError
+        os.replace(new_preview_path, old_preview_path)
         self.preview_path = old_preview_path
 
     # ---------- 评分与页面数据 ----------
@@ -173,6 +189,9 @@ class FolderComicInfo(ComicInfoBase):
         self.filetype = FileType.Folder()
 
     def save_preview_image(self):
+        if not self.page_paths:
+            self.preview_path = None
+            return
         first_image = self.page_paths[0]
         self.preview_path = function_cache_preview.save_preview_image_to_cache(first_image)
 
@@ -222,6 +241,9 @@ class ArchiveComicInfo(ComicInfoBase):
             self._analyse_archive_size_extracted()
 
     def save_preview_image(self):
+        if not self.page_paths:
+            self.preview_path = None
+            return
         first_image = self.page_paths[0]
         self.preview_path = function_cache_preview.save_preview_image_in_archive_to_cache(
             archive=self.filepath,

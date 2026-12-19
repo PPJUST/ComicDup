@@ -31,8 +31,11 @@ class ComicInfoPresenter(ComicInfoPresenterBase):
         self.viewer.set_filetitle(comic_info.filetitle)
         self.viewer.set_parent_dirpath(comic_info.parent_dirpath)
         self.viewer.set_page_count(comic_info.page_count)
-        if not os.path.exists(comic_info.preview_path):
-            comic_info.fix_preview_path()
+        if not comic_info.preview_path or not os.path.exists(comic_info.preview_path):
+            try:
+                comic_info.fix_preview_path()
+            except Exception as e:
+                print(f'生成预览图失败：{e}')
         self.viewer.set_preview(comic_info.preview_path)
 
         # 按文件类型显示图标
