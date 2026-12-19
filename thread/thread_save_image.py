@@ -53,12 +53,15 @@ class ThreadSaveImage(ThreadPattern):
 
         self._save_all_image_info()
 
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, self.NOTICE_FINISHED)
+        if not self._is_stop:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, self.NOTICE_FINISHED)
         self.finished()
 
     def _save_all_image_info(self):
         """逐条保存图片信息，并发送进度"""
         count = len(self.image_info_list)
         for index, image_info in enumerate(self.image_info_list, start=1):
+            if self._is_stop:
+                break
             self.SignalRate.emit(f'{index}/{count}')
             self.db_image_info.add(image_info)

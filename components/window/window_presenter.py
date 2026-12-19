@@ -170,8 +170,11 @@ class WindowPresenter(QObject):
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, '-' * 200)
         self.thread_search_comic.set_stop()
         self.thread_analyse_comic_info.set_stop()
+        self.thread_save_comic.set_stop()
         self.thread_analyse_image_info.set_stop()
+        self.thread_save_image.set_stop()
         self.thread_compare_comic.set_stop()
+        self.thread_refresh_comic_db.set_stop()
 
     """子线程方法"""
 
@@ -369,6 +372,7 @@ class WindowPresenter(QObject):
         """刷新缓存"""
         self._prepare_before_cache_thread()
         # 刷新漫画数据库项目
+        self.thread_refresh_comic_db.initialize()
         # 获取存储的漫画路径列表
         comics_path_list = self.model.get_comic_paths()
         # 传递参数

@@ -98,6 +98,8 @@ class ThreadRefreshComicDB(ThreadPattern):
     def update_db(self, comic_info_list: list):
         """更新数据库"""
         for comic_info in comic_info_list:
+            if self._is_stop:
+                break
             self.comics_db.refresh(comic_info)
 
     def _analyse(self, comic_path: str):

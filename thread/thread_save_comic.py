@@ -57,11 +57,14 @@ class ThreadSaveComic(ThreadPattern):
 
         count = len(self.comic_info_list)
         for index, comic_info in enumerate(self.comic_info_list, start=1):
+            if self._is_stop:
+                break
             self.SignalRate.emit(f'{index}/{count}')
             self._save_one_comic(comic_info, db_fingerprints, db_path_fingerprints, show_tips=True)
 
-        self.db_comic_info._vacuum()  # 手动重建一次数据库，清除已删除的数据
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成保存漫画信息到本地数据库')
+        if not self._is_stop:
+            self.db_comic_info._vacuum()  # 手动重建一次数据库，清除已删除的数据
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成保存漫画信息到本地数据库')
         self.finished()
 
     def save_comic_info_without_infotips(self, comic_info: ComicInfoBase):

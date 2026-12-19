@@ -44,11 +44,11 @@ class ThreadPattern(QThread):
         self._is_stop = True
 
     def run(self):
-        """线程入口，发送步骤信息并重置终止状态"""
+        """线程入口，发送步骤信息"""
         self.SignalStart.emit()
         self.SignalIndex.emit(self.step_index, self.step_count)
         self.SignalInfo.emit(self.step_info)
-        self._is_stop = False
+        # 终止状态由 initialize() 重置，避免启动前已请求停止时被覆盖
 
     def finished(self):
         """发送线程执行完毕信号"""
