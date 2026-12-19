@@ -232,7 +232,10 @@ class DBImageInfo:
         self._update_values(KEY_FAKE_PATH, fake_path, values)
 
     def update_belong_comic_moved(self, comic_fingerprint: str, old_comic_path: str, new_comic_path: str):
-        """更新数据库中已移动路径的漫画对应的图片路径，更新其最新路径"""
+        """更新数据库中已移动路径的漫画对应的图片路径与虚拟路径"""
+        old_comic_path = os.path.normpath(old_comic_path)
+        new_comic_path = os.path.normpath(new_comic_path)
+
         # 先检查新的漫画路径是否已经存在且文件指纹不同，如果符合则删除
         db_fingerprints_new_path = self.get_belong_comic_fingerprint_by_belong_comic_path(new_comic_path)
         for fingerprint in db_fingerprints_new_path:
@@ -242,11 +245,48 @@ class DBImageInfo:
                               f'AND {KEY_BELONG_COMIC_FINGERPRINT} = ?')
                 self.cursor.execute(delete_sql, (new_comic_path, fingerprint))
 
-        update_sql = (f'UPDATE {TABLE_NAME} SET {KEY_BELONG_COMIC_PATH} = ? '
+        select_sql = (f'SELECT {KEY_FAKE_PATH}, {KEY_FILEPATH}, {KEY_BELONG_COMIC_FILETYPE} '
+                      f'FROM {TABLE_NAME} '
                       f'WHERE {KEY_BELONG_COMIC_PATH} = ? '
                       f'AND {KEY_BELONG_COMIC_FINGERPRINT} = ?')
-        self.cursor.execute(update_sql, (new_comic_path, old_comic_path, comic_fingerprint))
+        self.cursor.execute(select_sql, (old_comic_path, comic_fingerprint))
+        rows = self.cursor.fetchall()
+
+        for fake_path, image_path, comic_filetype in rows:
+            new_image_path, new_fake_path = self._get_moved_image_paths(
+                image_path, comic_filetype, old_comic_path, new_comic_path)
+
+            if new_fake_path != fake_path:
+                # 目标主键已存在时先删除，避免主键冲突
+                delete_conflict_sql = f'DELETE FROM {TABLE_NAME} WHERE {KEY_FAKE_PATH} = ?'
+                self.cursor.execute(delete_conflict_sql, (new_fake_path,))
+
+            update_sql = (f'UPDATE {TABLE_NAME} SET '
+                          f'{KEY_FAKE_PATH} = ?, '
+                          f'{KEY_FILEPATH} = ?, '
+                          f'{KEY_BELONG_COMIC_PATH} = ? '
+                          f'WHERE {KEY_FAKE_PATH} = ?')
+            self.cursor.execute(update_sql, (new_fake_path, new_image_path, new_comic_path, fake_path))
+
         self.conn.commit()
+
+    def _get_moved_image_paths(self, image_path: str, comic_filetype: str,
+                               old_comic_path: str, new_comic_path: str) -> Tuple[str, str]:
+        """根据移动前后的漫画路径，计算图片新的图片路径与虚拟路径"""
+        image_path = os.path.normpath(image_path)
+        if comic_filetype == FileType.Folder.text:
+            # 文件夹类漫画的图片位于漫画目录内，按相对路径替换漫画目录
+            try:
+                relative_path = os.path.relpath(image_path, old_comic_path)
+            except ValueError:
+                relative_path = ''
+            if not relative_path or relative_path == os.pardir or relative_path.startswith(os.pardir + os.sep):
+                relative_path = os.path.basename(image_path)
+            new_image_path = os.path.normpath(os.path.join(new_comic_path, relative_path))
+            return new_image_path, self._get_fake_path(new_image_path, new_comic_path)
+
+        # 压缩文件类漫画的图片路径为压缩包内相对路径，保持不变，仅重新生成虚拟路径
+        return image_path, self._get_fake_path(image_path, new_comic_path)
 
     def delete(self, image_path: str, comic_path: str):
         """删除记录"""
