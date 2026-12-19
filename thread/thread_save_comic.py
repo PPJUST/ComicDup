@@ -1,5 +1,6 @@
 # 子线程-保存漫画信息到数据库
 
+import os
 from typing import List
 
 from common.class_comic import ComicInfoBase
@@ -68,11 +69,20 @@ class ThreadSaveComic(ThreadPattern):
         self.finished()
 
     def save_comic_info_without_infotips(self, comic_info: ComicInfoBase):
-        """保存单条漫画信息，但不发送运行提示"""
+        """保存界面刷新/重命名后的单条漫画信息，不发送运行提示，并同步更新预览图路径"""
         print('保存漫画信息到本地数据库，但不进行提示')
         db_fingerprints = set(self.db_comic_info.get_fingerprint_list())
         db_path_fingerprints = set(self.db_comic_info.get_path_fingerprint_list())
-        self._save_one_comic(comic_info, db_fingerprints, db_path_fingerprints, show_tips=False)
+        comic_path = os.path.normpath(comic_info.filepath)
+
+        if (comic_path, comic_info.fingerprint) in db_path_fingerprints:
+            # 路径与指纹均未变化时仍需更新可能变化的字段（如修改时间等）
+            self.db_comic_info.add(comic_info)
+        else:
+            self._save_one_comic(comic_info, db_fingerprints, db_path_fingerprints, show_tips=False)
+
+        # 刷新/重命名时预览图已重新生成，需要单独回写预览图路径
+        self.db_comic_info.update_preview_path(comic_path, comic_info.preview_path)
 
     def _save_one_comic(self, comic_info: ComicInfoBase, db_fingerprints, db_path_fingerprints, show_tips: bool):
         """根据数据库中的现有记录，决定新增、跳过还是处理文件移动"""

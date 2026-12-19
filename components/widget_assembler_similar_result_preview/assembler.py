@@ -25,12 +25,14 @@ def _get_page_count(comic_info):
 class AssemblerSimilarResultPreview(QObject):
     """相似匹配结果预览器组装器"""
     UpdateComicInfo = Signal(ComicInfoBase, name='更新数据库中的漫画信息')
+    RenameComic = Signal(ComicInfoBase, ComicInfoBase, name='重命名漫画')
 
     def __init__(self):
         super().__init__()
         self.presenter = widget_similar_result_preview.get_presenter()
         self.similar_groups: List[List[ComicInfoBase]] = []  # 原始相似组列表
         self.presenter.UpdateComicInfo.connect(self.UpdateComicInfo.emit)
+        self.presenter.RenameComic.connect(self.RenameComic.emit)
 
     def get_presenter(self):
         """获取 presenter"""

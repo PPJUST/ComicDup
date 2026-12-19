@@ -192,6 +192,7 @@ class DBComicInfo:
 
     def update_preview_path(self, comic_path: str, preview_path: str):
         """设置漫画的预览图路径"""
+        comic_path = os.path.normpath(comic_path)
         sql = f'UPDATE {TABLE_NAME} SET {KEY_PREVIEW_PATH} = ? WHERE {KEY_FILEPATH} = ?'
         self.cursor.execute(sql, (preview_path, comic_path))
         self.conn.commit()
@@ -292,6 +293,7 @@ class DBComicInfo:
 
     def get_preview_path(self, comic_path: str):
         """获取漫画的预览图路径"""
+        comic_path = os.path.normpath(comic_path)
         sql = f'SELECT {KEY_PREVIEW_PATH} FROM {TABLE_NAME} WHERE {KEY_FILEPATH} = ?'
         self.cursor.execute(sql, (comic_path,))
         row = self.cursor.fetchone()

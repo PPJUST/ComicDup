@@ -232,13 +232,10 @@ class ArchiveComicInfo(ComicInfoBase):
     """压缩文件类漫画信息类"""
 
     def __init__(self, comic_path: str, db_model: bool = False):
-        super().__init__(comic_path, db_model)
-        self.filetype = FileType.Archive()
-
         # 解压后的文件大小（字节），数据库模式下由数据库加载
         self.extracted_filesize_bytes = 0
-        if not db_model:
-            self._analyse_archive_size_extracted()
+        super().__init__(comic_path, db_model)
+        self.filetype = FileType.Archive()
 
     def save_preview_image(self):
         if not self.page_paths:
@@ -280,6 +277,8 @@ class ArchiveComicInfo(ComicInfoBase):
         self._analyse_base_info()
         self.page_paths = function_archive.get_images_in_archive(self.filepath)
         self.page_count = len(self.page_paths)
+        # 刷新漫画信息时同步重新计算解压后的文件大小
+        self._analyse_archive_size_extracted()
 
     def _calc_fingerprint(self):
         inside_path_str = '|'.join(self.page_paths)

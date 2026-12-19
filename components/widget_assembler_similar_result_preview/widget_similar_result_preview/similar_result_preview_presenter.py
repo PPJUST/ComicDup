@@ -20,6 +20,7 @@ from components.widget_assembler_similar_result_preview.widget_similar_result_pr
 class SimilarResultPreviewPresenter(QObject):
     """相似匹配结果模块的桥梁组件"""
     UpdateComicInfo = Signal(ComicInfoBase, name='更新数据库中的漫画信息')
+    RenameComic = Signal(ComicInfoBase, ComicInfoBase, name='重命名漫画')
 
     def __init__(self, viewer: SimilarResultPreviewViewer, model: SimilarResultPreviewModel):
         super().__init__()
@@ -116,6 +117,8 @@ class SimilarResultPreviewPresenter(QObject):
             for index in range(len(group)):
                 if group[index] == old_comic_info_class:
                     group[index] = new_comic_info_class
+
+        self.RenameComic.emit(old_comic_info_class, new_comic_info_class)
 
     def change_view_mode(self, mode: str):
         """修改视图类型，h 横向布局，v 纵向布局"""

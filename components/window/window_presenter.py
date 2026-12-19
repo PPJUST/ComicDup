@@ -583,7 +583,15 @@ class WindowPresenter(QObject):
 
         self.assembler_similar_result_preview.UpdateComicInfo.connect(
             self.thread_save_comic.save_comic_info_without_infotips)
+        self.assembler_similar_result_preview.RenameComic.connect(self.on_comic_renamed)
         self.widget_search_list.JumpToRunningInfoPage.connect(self.viewer.turn_page_running_info)
+
+    def on_comic_renamed(self, old_comic_info: ComicInfoBase, new_comic_info: ComicInfoBase):
+        """重命名漫画后删除数据库中旧路径的记录"""
+        old_path = os.path.normpath(old_comic_info.filepath)
+        new_path = os.path.normpath(new_comic_info.filepath)
+        if old_path != new_path:
+            self.model.get_comic_db().delete(old_path)
 
     def _bind_exec_signal(self):
         """绑定功能区信号"""
