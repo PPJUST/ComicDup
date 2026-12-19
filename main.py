@@ -36,14 +36,15 @@ def load_app():
 
 def set_working_directory_to_exe_path():
     """设置工作目录为程序所在目录，防止拖入文件/命令行启动时程序工作目录错误"""
-    print('工作路径测试')
-    print('sys.argv', sys.argv)
-    print('sys.executable', sys.executable)
-    print('__file__', __file__)
-    print('工作路径测试完成')
-
-    exe_path = sys.argv[0]
-    exe_parent = os.path.dirname(__file__)
+    # 打包环境下 __file__ 可能不在程序所在目录，使用可执行文件路径
+    is_packaged = getattr(sys, 'frozen', False)
+    is_packaged = is_packaged or getattr(sys, '_nuitka', False)
+    is_packaged = is_packaged or '__compiled__' in globals()
+    if is_packaged:
+        exe_path = sys.executable or sys.argv[0]
+    else:
+        exe_path = __file__
+    exe_parent = os.path.dirname(os.path.abspath(exe_path))
     if exe_parent:
         os.chdir(exe_parent)
         print(f'设置工作路径为{exe_parent}')
@@ -58,7 +59,7 @@ def check_cache_exist():
 def show_dup_info():
     app_ = QApplication([])
     messagebox = QMessageBox()
-    messagebox.setText('OnlyUnzip已经运行了一个实例，请勿重复运行。')
+    messagebox.setText('ComicDup已经运行了一个实例，请勿重复运行。')
     messagebox.exec()
     sys.exit(1)
 
