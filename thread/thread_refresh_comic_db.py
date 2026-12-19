@@ -44,7 +44,8 @@ class ThreadRefreshComicDB(ThreadPattern):
             return
 
         comic_info_dict = self._analyse_all_comics(comics)
-        self.update_db(list(comic_info_dict.values()))
+        if not self._is_stop:
+            self.update_db(list(comic_info_dict.values()))
         self._finish_refresh()
 
     def _get_valid_comics(self):
@@ -52,6 +53,8 @@ class ThreadRefreshComicDB(ThreadPattern):
         folder_comics = []
         archive_comics = []
         for comic_path in self.comics_path:
+            if self._is_stop:
+                break
             if os.path.isdir(comic_path):
                 folder_comics.append(comic_path)
             elif os.path.isfile(comic_path) and function_archive.is_archive_by_filename(comic_path):
@@ -64,32 +67,38 @@ class ThreadRefreshComicDB(ThreadPattern):
         completed_count = 0
         comic_info_dict = {}
 
+        if self._is_stop:
+            return comic_info_dict
+
         # 手动管理线程池，便于停止时取消尚未开始的任务
         executor = ThreadPoolExecutor(max_workers=self.max_workers)
         try:
             futures = {}
             for comic_path in comics:
+                if self._is_stop:
+                    break
                 future = executor.submit(self._analyse, comic_path)
                 futures[future] = comic_path
 
-            for future in as_completed(futures):
-                if self._is_stop:
-                    break
+            if not self._is_stop:
+                for future in as_completed(futures):
+                    if self._is_stop:
+                        break
 
-                comic_path = futures[future]
-                completed_count += 1
-                self.SignalRate.emit(f'{completed_count}/{total}')
+                    comic_path = futures[future]
+                    completed_count += 1
+                    self.SignalRate.emit(f'{completed_count}/{total}')
 
-                try:
-                    comic_info = future.result()
-                except Exception as e:
-                    self.SignalRuntimeInfo.emit(
-                        TypeRuntimeInfo.Warning,
-                        f'分析{comic_path}失败：{str(e)}'
-                    )
-                    continue
+                    try:
+                        comic_info = future.result()
+                    except Exception as e:
+                        self.SignalRuntimeInfo.emit(
+                            TypeRuntimeInfo.Warning,
+                            f'分析{comic_path}失败：{str(e)}'
+                        )
+                        continue
 
-                comic_info_dict[comic_path] = comic_info
+                    comic_info_dict[comic_path] = comic_info
         finally:
             executor.shutdown(wait=True, cancel_futures=self._is_stop)
 
@@ -114,5 +123,8 @@ class ThreadRefreshComicDB(ThreadPattern):
 
     def _finish_refresh(self):
         """发送完成通知与线程结束信号"""
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成数据库更新')
+        if self._is_stop:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '已停止刷新漫画信息数据库')
+        else:
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Notice, '完成数据库更新')
         self.finished()

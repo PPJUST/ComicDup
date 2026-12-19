@@ -372,7 +372,6 @@ class WindowPresenter(QObject):
         """刷新缓存"""
         self._prepare_before_cache_thread()
         # 刷新漫画数据库项目
-        self.thread_refresh_comic_db.initialize()
         # 获取存储的漫画路径列表
         comics_path_list = self.model.get_comic_paths()
         # 传递参数
@@ -386,6 +385,8 @@ class WindowPresenter(QObject):
     def thread_refresh_comic_db_finished(self):
         """子线程-刷新缓存数据执行完毕"""
         print('子线程-刷新缓存数据执行完毕')
+        if self.is_stop:
+            return
         self.stop()
 
     def delete_useless_cache(self):
@@ -454,6 +455,7 @@ class WindowPresenter(QObject):
         self._set_analyse_image_info_setting()
         self._set_save_image_setting()
         self._set_compare_comic_setting()
+        self._set_refresh_comic_db_setting()
 
     def _set_search_comic_setting(self):
         """设置子线程-搜索漫画"""
@@ -528,6 +530,12 @@ class WindowPresenter(QObject):
         self.thread_compare_comic.set_is_enhance_algorithm(is_enhance_algorithm)
         enhance_algorithm = self.widget_setting_algorithm.get_enhance_algorithm()  # 增强hash算法类型
         self.thread_compare_comic.set_enhance_algorithm(enhance_algorithm)
+
+    def _set_refresh_comic_db_setting(self):
+        """设置子线程-刷新漫画信息数据库"""
+        self.thread_refresh_comic_db.initialize()
+        thread_count = self.widget_setting_match.get_thread_count()  # 线程数
+        self.thread_refresh_comic_db.set_max_workers(thread_count)
 
     def _update_cache_info(self):
         """更新缓存统计信息"""
