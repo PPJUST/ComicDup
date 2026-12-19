@@ -255,15 +255,22 @@ class WindowModel(QObject):
         """生成组中漫画的预览图并保存到数据库中"""
         for group in comic_info_group:
             for comic_info in group:
-                preview_path_db = self.db_comic_info.get_preview_path(comic_info.filepath)
-                if not preview_path_db or not os.path.exists(preview_path_db):
-                    # 生成预览图，并保存到数据库中
-                    comic_info.save_preview_image()
-                    preview_path = comic_info.preview_path
-                    self.db_comic_info.update_preview_path(comic_info.filepath, preview_path)
+                try:
+                    preview_path_db = self.db_comic_info.get_preview_path(comic_info.filepath)
+                    if not preview_path_db or not os.path.exists(preview_path_db):
+                        # 生成预览图，并保存到数据库中
+                        comic_info.save_preview_image()
+                        preview_path = comic_info.preview_path
+                        self.db_comic_info.update_preview_path(comic_info.filepath, preview_path)
 
-                else:
-                    comic_info.update_preview_path(preview_path_db)
+                    else:
+                        comic_info.update_preview_path(preview_path_db)
+                except Exception as e:
+                    # 单本漫画预览图生成失败时跳过，避免中断其余漫画的处理和结果展示
+                    self.SignalRuntimeInfo.emit(
+                        TypeRuntimeInfo.Warning,
+                        f'生成漫画预览图失败：{comic_info.filepath}（{str(e)}）'
+                    )
 
     def delete_useless_cache(self):
         """删除无用缓存"""
