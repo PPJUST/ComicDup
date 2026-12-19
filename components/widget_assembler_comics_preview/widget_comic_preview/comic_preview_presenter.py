@@ -103,7 +103,12 @@ class ComicPreviewPresenter(QObject):
         """计算当前图片与指定 hash 的相似度，并显示在界面上"""
         try:
             self_hash = self.calc_current_image_hash()
+            if not self_hash or not compare_hash:
+                raise ValueError('图片hash值为空')
             similar = lzytools_image.calc_hash_similar(self_hash, compare_hash)
+            # hash 位数不一致或计算无效时返回False，不能当作相似度0处理
+            if isinstance(similar, bool):
+                raise ValueError('图片hash值无效')
             similar_str = f'{int(similar * 100)}%'
             self.viewer.show_similar(similar_str)
         except Exception:

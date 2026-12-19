@@ -195,7 +195,7 @@ class WindowModel(QObject):
             # 最后逐个匹配文件路径，如果在父目录列表下，则添加进相似组中
             for comic_info in group:
                 for parent in parent_folders_filter:
-                    if parent in comic_info.filepath:
+                    if self._is_subpath(parent, comic_info.filepath):
                         group_filter.append(comic_info)
                         break
 
@@ -224,10 +224,20 @@ class WindowModel(QObject):
             for p_2 in parent_folders:  # 父子关系
                 if p_2 == p_1:
                     continue
-                if p_2 in p_1:
+                if self._is_subpath(p_2, p_1) or self._is_subpath(p_1, p_2):
                     parent_folders_filter.add(p_1)
                     parent_folders_filter.add(p_2)
         return parent_folders_filter
+
+    @staticmethod
+    def _is_subpath(parent_path: str, child_path: str) -> bool:
+        """判断子路径是否位于父路径目录下（按路径层级比较，避免字符串前缀误判）"""
+        parent_path = os.path.normcase(os.path.normpath(parent_path))
+        child_path = os.path.normcase(os.path.normpath(child_path))
+        try:
+            return os.path.commonpath([parent_path, child_path]) == parent_path
+        except ValueError:
+            return False
 
     def write_hash_to_comic_info(self, comic_info_group: List[List[ComicInfoBase]],
                                  hash_algorithm: TYPES_HASH_ALGORITHM, hash_length: int):

@@ -34,6 +34,9 @@ class FullMatchComicsPresenter(QObject):
 
     def full_match(self):
         """执行全量对比"""
+        if len(self.comic_info_group) < 2:
+            self.viewer.show_simple_result('错误，漫画数量不足两本，无法进行全量对比')
+            return
         comic_1_index = self.viewer.get_main_comic_index()
         comic_2_index = self.viewer.get_comp_comic_index()
 
@@ -99,6 +102,8 @@ class FullMatchComicsPresenter(QObject):
 
     def _open_comic_page(self, comic_index: int, page_index: int):
         """打开指定漫画的指定页"""
+        if comic_index < 1 or comic_index > len(self.comic_info_group):
+            return
         comic_info = self.comic_info_group[comic_index - 1]
         if isinstance(comic_info.filetype, FileType.Folder):
             lzytools.file.open_parent_and_select(comic_info.page_paths[page_index - 1])

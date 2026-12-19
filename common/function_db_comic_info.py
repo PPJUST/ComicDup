@@ -45,11 +45,15 @@ DB_COLUMNS_SQL = ', '.join(DB_COLUMNS)
 
 def convert_list_to_str(lst: Union[list, tuple]) -> str:
     """将列表转换为字符串"""
+    if not lst:
+        return ''
     return CONVERT_KEY.join(lst)
 
 
 def convert_str_to_list(str_: str) -> list:
-    """将字符串还原为列表"""
+    """将字符串还原为列表，空值或 NULL 返回空列表"""
+    if not str_:
+        return []
     return str_.split(CONVERT_KEY)
 
 
@@ -142,9 +146,9 @@ class DBComicInfo:
         else:
             raise Exception('漫画文件类型错误')
 
-        comic_info.update_filesize(row_dict[KEY_FILESIZE_BYTES])
+        comic_info.update_filesize(row_dict[KEY_FILESIZE_BYTES] or 0)
         if is_archive:
-            comic_info.update_extracted_filesize_bytes(row_dict[KEY_EXTRACTED_FILESIZE_BYTES])
+            comic_info.update_extracted_filesize_bytes(row_dict[KEY_EXTRACTED_FILESIZE_BYTES] or 0)
         comic_info.update_modified_time(row_dict[KEY_MODIFIED_TIME])
         comic_info.update_page_paths(convert_str_to_list(row_dict[KEY_PAGE_PATHS]))
         comic_info.update_preview_path(row_dict[KEY_PREVIEW_PATH])

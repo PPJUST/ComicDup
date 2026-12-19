@@ -36,8 +36,10 @@ class FullMatchComicsViewer(QDialog):
         """添加下拉框项目"""
         self.ui.comboBox_main_comic.addItems(items)
         self.ui.comboBox_comp_comic.addItems(items)
-        self.ui.comboBox_main_comic.setCurrentIndex(0)
-        self.ui.comboBox_comp_comic.setCurrentIndex(1)
+        if items:
+            self.ui.comboBox_main_comic.setCurrentIndex(0)
+            # 只有一本漫画时次编号也只保留第0项，避免设置无效索引导致文本为空
+            self.ui.comboBox_comp_comic.setCurrentIndex(1 if len(items) >= 2 else 0)
 
     def clear_combobox_items(self):
         """清空下拉框项目"""
@@ -102,8 +104,13 @@ class FullMatchComicsViewer(QDialog):
         self.FullMatch.emit()
 
     def _get_comic_index(self, text: str) -> int:
-        """从下拉框文本中解析漫画编号"""
-        return int(text.split(' - ')[0])
+        """从下拉框文本中解析漫画编号，无有效文本时返回0"""
+        if not text:
+            return 0
+        try:
+            return int(text.split(' - ')[0])
+        except (ValueError, IndexError):
+            return 0
 
     def _add_page_button(self, row: int, column: int, index: int, slot):
         """在表格单元格中添加页码按钮"""
