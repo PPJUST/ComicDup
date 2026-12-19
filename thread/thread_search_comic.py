@@ -66,28 +66,33 @@ class ThreadSearchComic(ThreadPattern):
         self.SignalRuntimeInfo.emit(TypeRuntimeInfo.StepInfo, '开始搜索漫画')
         print('开始子线程 搜索漫画')
 
-        # 剔除搜索路径中包含的子路径
-        search_paths = lzytools.file.remove_subpaths(self.search_list)
-
-        # 提取搜索列表中的所有文件路径
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '正在提取文件路径')
-        all_files = lzytools.file.get_files_in_paths(search_paths)
-        self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '完成提取文件路径')
-
-        # 将提取的文件按父目录分组
-        files_by_dir = self._group_files_by_dir(all_files)
-
-        # 搜索文件夹类漫画
         comic_paths = set()
-        folder_comics = self._search_folder_comics(files_by_dir)
-        comic_paths.update(folder_comics)
+        try:
+            # 剔除搜索路径中包含的子路径
+            search_paths = lzytools.file.remove_subpaths(self.search_list)
 
-        # 搜索压缩文件类漫画
-        if self.is_check_archive:
-            archive_comics = self._search_archive_comics(all_files)
-            comic_paths.update(archive_comics)
+            # 提取搜索列表中的所有文件路径
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '正在提取文件路径')
+            all_files = lzytools.file.get_files_in_paths(search_paths)
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.RateInfo, '完成提取文件路径')
 
-        self._finish_search(comic_paths)
+            # 将提取的文件按父目录分组
+            files_by_dir = self._group_files_by_dir(all_files)
+
+            # 搜索文件夹类漫画
+            folder_comics = self._search_folder_comics(files_by_dir)
+            comic_paths.update(folder_comics)
+
+            # 搜索压缩文件类漫画
+            if self.is_check_archive:
+                archive_comics = self._search_archive_comics(all_files)
+                comic_paths.update(archive_comics)
+        except Exception as e:
+            # 兜底处理未预期异常，避免线程异常退出后不发送结束信号导致界面卡住
+            print(f'搜索漫画过程中出现异常：{e}')
+            self.SignalRuntimeInfo.emit(TypeRuntimeInfo.Warning, f'搜索漫画过程中出现异常：{str(e)}')
+        finally:
+            self._finish_search(comic_paths)
 
     def _group_files_by_dir(self, all_files):
         """将文件按所在目录分组，同一个目录只保留一份文件集合"""
@@ -167,8 +172,15 @@ class ThreadSearchComic(ThreadPattern):
             if not os.path.exists(archive_path):
                 continue
 
-            # 提取压缩文件中的所有图片
-            images = function_archive.get_images_in_archive(archive_path)
+            # 提取压缩文件中的所有图片，单个压缩文件损坏或无法读取时跳过
+            try:
+                images = function_archive.get_images_in_archive(archive_path)
+            except Exception as e:
+                self.SignalRuntimeInfo.emit(
+                    TypeRuntimeInfo.Warning,
+                    f'读取压缩文件失败，已跳过：{archive_path}（{str(e)}）'
+                )
+                continue
 
             # 检查图片数量下限
             if len(images) < self.pages_lower_limit:
